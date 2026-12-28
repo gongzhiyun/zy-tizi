@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VENDOR_BIN_DIR="$ROOT_DIR/vendor/bin"
 VENDOR_RULES_DIR="$ROOT_DIR/vendor/rules"
+VENDOR_LICENSES_DIR="$ROOT_DIR/vendor/licenses"
 SING_BOX_VERSION="${SING_BOX_VERSION:-1.14.10}"
 FORCE=0
 
@@ -26,7 +27,7 @@ case "$(uname -m)" in
     ;;
 esac
 
-mkdir -p "$VENDOR_BIN_DIR" "$VENDOR_RULES_DIR"
+mkdir -p "$VENDOR_BIN_DIR" "$VENDOR_RULES_DIR" "$VENDOR_LICENSES_DIR"
 
 SING_BOX_BIN="$VENDOR_BIN_DIR/sing-box"
 if [[ "$FORCE" -eq 1 || ! -x "$SING_BOX_BIN" ]]; then
@@ -68,5 +69,39 @@ fetch_rule "geosite-cn.srs" "https://raw.githubusercontent.com/SagerNet/sing-geo
 fetch_rule "geosite-private.srs" "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-private.srs"
 fetch_rule "geosite-category-ads-all.srs" "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
 fetch_rule "geoip-cn.srs" "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+
+fetch_license() {
+  local filename="$1"
+  local expected_marker="$2"
+  shift 2
+  local target="$VENDOR_LICENSES_DIR/$filename"
+  if [[ "$FORCE" -eq 0 && -s "$target" ]]; then
+    echo "==> License already present: $filename"
+    return
+  fi
+  echo "==> Downloading $filename..."
+  local tmp="${target}.tmp"
+  local url
+  for url in "$@"; do
+    if curl -fL --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 20 --max-time 120 "$url" -o "$tmp" \
+      && grep -q "$expected_marker" "$tmp"; then
+      mv -f "$tmp" "$target"
+      return
+    fi
+    rm -f "$tmp"
+  done
+  echo "Error: Failed to download valid $filename containing '$expected_marker'" >&2
+  exit 1
+}
+
+fetch_license "GPL-3.0.txt" "GNU GENERAL PUBLIC LICENSE" \
+  "https://raw.githubusercontent.com/spdx/license-list-data/main/text/GPL-3.0-or-later.txt" \
+  "https://www.gnu.org/licenses/gpl-3.0.txt"
+fetch_license "sing-box-LICENSE.txt" "GNU General Public License" \
+  "https://raw.githubusercontent.com/SagerNet/sing-box/v${SING_BOX_VERSION}/LICENSE"
+fetch_license "sing-geosite-LICENSE.txt" "GNU General Public License" \
+  "https://raw.githubusercontent.com/SagerNet/sing-geosite/main/LICENSE"
+fetch_license "sing-geoip-LICENSE.txt" "GNU General Public License" \
+  "https://raw.githubusercontent.com/SagerNet/sing-geoip/main/LICENSE"
 
 echo "==> Vendor assets ready in $ROOT_DIR/vendor/"

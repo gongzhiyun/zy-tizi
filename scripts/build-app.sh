@@ -67,7 +67,7 @@ fi
 
 echo "==> Assembling standalone $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin" "$RESOURCES_DIR/rules"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin" "$RESOURCES_DIR/rules" "$RESOURCES_DIR/Licenses"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 chmod +x "$MACOS_DIR/$APP_NAME"
 if [[ -d "$(dirname "$BIN_PATH")/Tizi_Tizi.bundle" ]]; then
@@ -88,6 +88,19 @@ chmod +x "$RESOURCES_DIR/bin/sing-box"
 if [[ -d "$VENDOR_RULES" ]]; then
   cp -f "$VENDOR_RULES"/*.srs "$RESOURCES_DIR/rules/"
 fi
+
+# Bundle Tizi and upstream third-party license texts inside Tizi.app
+VENDOR_LICENSES="$ROOT_DIR/vendor/licenses"
+for required_license in GPL-3.0.txt sing-box-LICENSE.txt sing-geosite-LICENSE.txt sing-geoip-LICENSE.txt; do
+  if [[ ! -s "$VENDOR_LICENSES/$required_license" ]]; then
+    echo "Error: Third-party license file missing at $VENDOR_LICENSES/$required_license"
+    echo "Run ./scripts/fetch-vendor.sh first to download sing-box, rule sets, and upstream licenses."
+    exit 1
+  fi
+done
+cp -f "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/Licenses/Tizi-LICENSE.txt"
+cp -f "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$RESOURCES_DIR/Licenses/THIRD_PARTY_NOTICES.md"
+cp -f "$VENDOR_LICENSES"/*.txt "$RESOURCES_DIR/Licenses/"
 
 # Compile the layered icon and the .icns used by older macOS versions and the DMG.
 xcrun actool "$ROOT_DIR/Sources/Tizi/AppIcon.icon" \
