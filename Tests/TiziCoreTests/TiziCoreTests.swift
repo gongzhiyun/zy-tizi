@@ -1550,7 +1550,8 @@ final class TiziCoreTests: XCTestCase {
         XCTAssertFalse(namedDetail.showsSeparateBSDName)
         XCTAssertNil(namedDetail.distinctHardwareName)
 
-        // 4. Disconnected snapshot
+        // 4. Disconnected snapshot (verify both ZH and EN regardless of host OS locale)
+        defer { L10n.setLanguage(.system) }
         let offline = NetworkInterfaceInspector.parseSnapshot(
             dynamicStoreValues: values,
             hardwarePorts: hardware,
@@ -1560,7 +1561,10 @@ final class TiziCoreTests: XCTestCase {
         )
         XCTAssertFalse(offline.isConnected)
         XCTAssertNil(offline.primary)
+        L10n.setLanguage(.zhHans)
         XCTAssertEqual(offline.barTitle, "网络已断开")
+        L10n.setLanguage(.english)
+        XCTAssertEqual(offline.barTitle, "Offline")
         XCTAssertNil(offline.barBSDName)
         XCTAssertEqual(offline.symbolName, "wifi.slash")
 
