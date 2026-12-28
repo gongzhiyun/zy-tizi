@@ -36,13 +36,13 @@ if [[ "$FORCE" -eq 1 || ! -x "$SING_BOX_BIN" ]]; then
   trap 'rm -rf "$TMP_DIR"' EXIT
 
   echo "==> Downloading sing-box v${SING_BOX_VERSION} (darwin/${GO_ARCH})..."
-  curl -fL --retry 3 --retry-delay 2 "$TAR_URL" -o "$TMP_DIR/sing-box.tar.gz"
+  curl -fL --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 20 --max-time 300 "$TAR_URL" -o "$TMP_DIR/sing-box.tar.gz"
   tar -xzf "$TMP_DIR/sing-box.tar.gz" -C "$TMP_DIR"
   cp -f "$TMP_DIR/${ARCHIVE_NAME}/sing-box" "$SING_BOX_BIN"
   chmod +x "$SING_BOX_BIN"
-  echo "==> Installed sing-box: $("$SING_BOX_BIN" version | head -n 1)"
+  echo "==> Installed sing-box: $("$SING_BOX_BIN" version | awk 'NR==1')"
 else
-  echo "==> sing-box already present: $("$SING_BOX_BIN" version | head -n 1)"
+  echo "==> sing-box already present: $("$SING_BOX_BIN" version | awk 'NR==1')"
 fi
 
 fetch_rule() {
@@ -55,7 +55,7 @@ fetch_rule() {
   fi
   echo "==> Downloading $filename..."
   local tmp="${target}.tmp"
-  curl -fL --retry 3 --retry-delay 2 "$url" -o "$tmp"
+  curl -fL --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 20 --max-time 120 "$url" -o "$tmp"
   if [[ "$(head -c 3 "$tmp")" != "SRS" ]]; then
     rm -f "$tmp"
     echo "Error: Downloaded $filename does not have a valid SRS header" >&2
@@ -68,6 +68,5 @@ fetch_rule "geosite-cn.srs" "https://raw.githubusercontent.com/SagerNet/sing-geo
 fetch_rule "geosite-private.srs" "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-private.srs"
 fetch_rule "geosite-category-ads-all.srs" "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
 fetch_rule "geoip-cn.srs" "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
-fetch_rule "geoip-private.srs" "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-private.srs"
 
 echo "==> Vendor assets ready in $ROOT_DIR/vendor/"

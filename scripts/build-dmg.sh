@@ -46,10 +46,23 @@ SHA_PATH="${DMG_PATH}.sha256"
 STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tizi-dmg-staging.XXXXXX")"
 TMP_RW_DMG="$BUILD_DIR/${APP_NAME}-rw-$$.dmg"
 MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tizi-dmg-mount.XXXXXX")"
+MOUNT_DIR="$(cd "$MOUNT_DIR" && pwd -P)"
+
+detach_dmg() {
+  local target="$1"
+  local attempt
+  for attempt in 1 2 3; do
+    if hdiutil detach "$target" -quiet; then
+      return 0
+    fi
+    sleep 2
+  done
+  hdiutil detach "$target" -force -quiet
+}
 
 cleanup() {
   if mount | grep -q "on $MOUNT_DIR "; then
-    hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$MOUNT_DIR" -force -quiet || true
+    detach_dmg "$MOUNT_DIR" || true
   fi
   rm -rf "$STAGING_DIR" "$MOUNT_DIR" "$TMP_RW_DMG"
 }
@@ -70,13 +83,26 @@ xattr -cr "$STAGING_DIR/$APP_NAME.app" 2>/dev/null || true
 rm -f "$DMG_PATH" "$SHA_PATH" "$TMP_RW_DMG"
 
 echo "==> Creating read-write disk image..."
-hdiutil create \
-  -volname "$APP_NAME" \
-  -srcfolder "$STAGING_DIR" \
-  -ov \
-  -format UDRW \
-  -fs HFS+ \
-  "$TMP_RW_DMG" >/dev/null
+CREATE_OK=0
+for attempt in 1 2 3; do
+  if hdiutil create \
+    -volname "$APP_NAME" \
+    -srcfolder "$STAGING_DIR" \
+    -ov \
+    -format UDRW \
+    -fs HFS+ \
+    "$TMP_RW_DMG" >/dev/null; then
+    CREATE_OK=1
+    break
+  fi
+  echo "hdiutil create attempt $attempt failed, retrying..." >&2
+  rm -f "$TMP_RW_DMG"
+  sleep 2
+done
+if [[ "$CREATE_OK" -ne 1 ]]; then
+  echo "Error: Failed to create read-write disk image" >&2
+  exit 1
+fi
 
 echo "==> Configuring volume icon and metadata..."
 hdiutil attach "$TMP_RW_DMG" -mountpoint "$MOUNT_DIR" -nobrowse -quiet
@@ -87,7 +113,7 @@ fi
 # Ensure Spotlight doesn't clutter the image
 rm -rf "$MOUNT_DIR/.fseventsd" "$MOUNT_DIR/.Trashes" 2>/dev/null || true
 sync
-hdiutil detach "$MOUNT_DIR" -quiet
+detach_dmg "$MOUNT_DIR"
 
 echo "==> Compressing final DMG to $DMG_PATH..."
 hdiutil convert \
@@ -102,7 +128,7 @@ hdiutil attach "$DMG_PATH" -mountpoint "$MOUNT_DIR" -nobrowse -readonly -quiet
 codesign --verify --deep --strict "$MOUNT_DIR/$APP_NAME.app"
 [[ -L "$MOUNT_DIR/Applications" ]] || { echo "Error: Applications symlink missing in DMG" >&2; exit 1; }
 ls -la "$MOUNT_DIR"
-hdiutil detach "$MOUNT_DIR" -quiet
+detach_dmg "$MOUNT_DIR"
 
 SIZE="$(du -h "$DMG_PATH" | awk '{print $1}')"
 SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
