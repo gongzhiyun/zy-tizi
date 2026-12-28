@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+build/
+vendor/
+*.dmg
+*.sha256
+*.xcodeproj
+*.xcworkspace
+.DS_Store
+DerivedData/
+.env
+*.local

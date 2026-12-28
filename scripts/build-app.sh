@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_NAME="Tizi"
+BUNDLE_ID="com.tizi.client"
+HELPER_ID="$BUNDLE_ID.proxy"
+HELPER_NAME="TiziProxyHelper"
+BUILD_DIR="$ROOT_DIR/build"
+APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
+CONTENTS="$APP_BUNDLE/Contents"
+MACOS_DIR="$CONTENTS/MacOS"
+RESOURCES_DIR="$CONTENTS/Resources"
+
+INSTALL_APP=0
+FORCE_ADHOC=0
+APP_VERSION="${TIZI_VERSION:-}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --install)
+      INSTALL_APP=1
+      shift
+      ;;
+    --adhoc)
+      FORCE_ADHOC=1
+      shift
+      ;;
+    --version)
+      APP_VERSION="${2:-}"
+      shift 2
+      ;;
+    *)
+      echo "Usage: $0 [--install] [--adhoc] [--version X.Y.Z]" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "$APP_VERSION" && -f "$ROOT_DIR/VERSION" ]]; then
+  APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
+fi
+APP_VERSION="${APP_VERSION#v}"
+APP_VERSION="${APP_VERSION:-1.0.0}"
+
+if [[ -n "${TIZI_BUILD_NUMBER:-}" ]]; then
+  BUILD_NUMBER="$TIZI_BUILD_NUMBER"
+elif git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+  && git -C "$ROOT_DIR" rev-parse --verify HEAD >/dev/null 2>&1; then
+  BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD)"
+else
+  BUILD_NUMBER="1"
+fi
+
+echo "==> Building $APP_NAME $APP_VERSION (build $BUILD_NUMBER) release binary..."
+cd "$ROOT_DIR"
+# Keep the linked SDK distinct from the deployment target for native AppKit styling.
+swift build -c release \
+  -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 \
+  -Xlinker "$(xcrun --sdk macosx --show-sdk-version)"
+
+BIN_PATH="$(swift build -c release --show-bin-path)/$APP_NAME"
+if [[ ! -f "$BIN_PATH" ]]; then
+  echo "Error: Built binary not found at $BIN_PATH"
+  exit 1
+fi
+
+echo "==> Assembling standalone $APP_BUNDLE..."
+rm -rf "$APP_BUNDLE"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin" "$RESOURCES_DIR/rules"
+cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
+chmod +x "$MACOS_DIR/$APP_NAME"
+if [[ -d "$(dirname "$BIN_PATH")/Tizi_Tizi.bundle" ]]; then
+  cp -R "$(dirname "$BIN_PATH")/Tizi_Tizi.bundle" "$RESOURCES_DIR/"
+fi
+
+# Bundle sing-box binary & core SRS rule sets inside Tizi.app for 100% standalone operation
+VENDOR_SINGBOX="$ROOT_DIR/vendor/bin/sing-box"
+VENDOR_RULES="$ROOT_DIR/vendor/rules"
+if [[ ! -x "$VENDOR_SINGBOX" ]]; then
+  echo "Error: Standalone sing-box binary missing at $VENDOR_SINGBOX"
+  echo "Run ./scripts/fetch-vendor.sh first to download sing-box and rule sets."
+  exit 1
+fi
+cp -f "$VENDOR_SINGBOX" "$RESOURCES_DIR/bin/sing-box"
+chmod +x "$RESOURCES_DIR/bin/sing-box"
+
+if [[ -d "$VENDOR_RULES" ]]; then
+  cp -f "$VENDOR_RULES"/*.srs "$RESOURCES_DIR/rules/"
+fi
+
+# Use the same 1024-point master as the sidebar and quick controls.
+ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
+mkdir -p "$ICONSET_DIR"
+for points in 16 32 128 256 512; do
+  for scale in 1 2; do
+    px=$((points * scale))
+    suffix=""
+    if [[ "$scale" == 2 ]]; then suffix="@2x"; fi
+    sips -z "$px" "$px" "$ROOT_DIR/Sources/Tizi/Tizi.png" \
+      --out "$ICONSET_DIR/icon_${points}x${points}${suffix}.png" >/dev/null
+  done
+done
+
+iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
+rm -rf "$ICONSET_DIR"
+
+cat > "$CONTENTS/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh_CN</string>
+        <string>en</string>
+    </array>
+    <key>CFBundleExecutable</key>
+    <string>$APP_NAME</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>$BUNDLE_ID</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$APP_NAME</string>
+    <key>CFBundleDisplayName</key>
+    <string>$APP_NAME</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$APP_VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>$BUILD_NUMBER</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
+</dict>
+</plist>
+EOF
+
+plutil -lint "$CONTENTS/Info.plist"
+
+echo "==> Signing embedded executables and $APP_BUNDLE..."
+codesign --force --sign - "$RESOURCES_DIR/bin/sing-box"
+IDENTITY=""
+if [[ "$FORCE_ADHOC" -eq 0 ]]; then
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"Apple Development: / && !chosen {print $2; chosen=1}' || true)"
+fi
+if [[ -n "$IDENTITY" ]]; then
+  HELPER_PLIST="$CONTENTS/Library/LaunchDaemons/$HELPER_ID.plist"
+  mkdir -p "$(dirname "$HELPER_PLIST")"
+  cp "$(dirname "$BIN_PATH")/$HELPER_NAME" "$MACOS_DIR/$HELPER_NAME"
+  cat > "$HELPER_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$HELPER_ID</string>
+    <key>BundleProgram</key><string>Contents/MacOS/$HELPER_NAME</string>
+    <key>MachServices</key><dict><key>$HELPER_ID</key><true/></dict>
+    <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+EOF
+  plutil -lint "$HELPER_PLIST"
+  codesign --force --options runtime --identifier "$HELPER_ID" --sign "$IDENTITY" "$MACOS_DIR/$HELPER_NAME"
+  codesign --force --options runtime --sign "$IDENTITY" "$APP_BUNDLE"
+else
+  echo "==> Using ad-hoc signing (interactive system proxy authorization)."
+  codesign --force --sign - "$APP_BUNDLE"
+fi
+codesign --verify --deep --strict "$APP_BUNDLE"
+
+echo "==> Done! Standalone app bundle created at: $APP_BUNDLE ($APP_VERSION, build $BUILD_NUMBER)"
+
+if [[ "$INSTALL_APP" -eq 1 ]]; then
+  echo "==> Installing to /Applications/$APP_NAME.app..."
+  rm -rf "/Applications/$APP_NAME.app"
+  cp -R "$APP_BUNDLE" "/Applications/$APP_NAME.app"
+  touch "/Applications/$APP_NAME.app"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/$APP_NAME.app" || true
+  echo "==> Installed: /Applications/$APP_NAME.app"
+fi

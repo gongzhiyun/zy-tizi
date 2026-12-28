@@ -1,0 +1,512 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+AX_SRC="$SCRIPT_DIR/tizi-ax.swift"
+AX_BIN_DIR="/tmp/tizi-verify-bin"
+AX_BIN="$AX_BIN_DIR/tizi-ax"
+
+ensure_ax_bin() {
+  mkdir -p "$AX_BIN_DIR"
+  if [[ ! -x "$AX_BIN" || "$AX_SRC" -nt "$AX_BIN" ]]; then
+    swiftc -O "$AX_SRC" -framework AppKit -framework ApplicationServices -framework CoreGraphics -o "$AX_BIN"
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+Usage:
+  control-tizi launch [--run-dir DIR] [--evidence-dir DIR] [--empty] [--skip-build]
+  control-tizi doctor --run-dir DIR
+  control-tizi ax <tree|press|toggle|fill|menu|select-row|activate> --run-dir DIR [args...]
+  control-tizi screenshot --run-dir DIR --out FILE
+  control-tizi state --run-dir DIR
+  control-tizi cleanup --run-dir DIR
+EOF
+  exit 1
+}
+
+read_state_field() {
+  local run_dir="$1"
+  local field="$2"
+  python3 - "$run_dir/state.json" "$field" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+val = data.get(sys.argv[2], "")
+print("" if val is None else val)
+PY
+}
+
+cmd="${1:-}"
+[[ -n "$cmd" ]] || usage
+shift
+
+case "$cmd" in
+  launch)
+    RUN_ID="run-$(date +%Y%m%d-%H%M%S)-$$"
+    RUN_DIR="/tmp/tizi-verify-$RUN_ID"
+    EVIDENCE_DIR="/tmp/tizi-verify-evidence/$RUN_ID"
+    EMPTY=0
+    SKIP_BUILD=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --run-dir) RUN_DIR="$2"; shift 2 ;;
+        --evidence-dir) EVIDENCE_DIR="$2"; shift 2 ;;
+        --empty) EMPTY=1; shift ;;
+        --skip-build) SKIP_BUILD=1; shift ;;
+        *) echo "Unknown flag: $1" >&2; exit 1 ;;
+      esac
+    done
+
+    ensure_ax_bin
+    "$AX_BIN" check-trust >/dev/null || { echo "Accessibility trust required for AX driving" >&2; exit 1; }
+
+    cd "$REPO_ROOT"
+    if [[ "$SKIP_BUILD" -eq 0 ]]; then
+      swift build --product Tizi >&2
+    fi
+    BIN_DIR="$(swift build --show-bin-path)"
+    TIZI_BIN="$BIN_DIR/Tizi"
+    [[ -x "$TIZI_BIN" ]] || { echo "Built binary missing: $TIZI_BIN" >&2; exit 1; }
+    [[ -x "$REPO_ROOT/vendor/bin/sing-box" ]] || { echo "Missing vendor/bin/sing-box" >&2; exit 1; }
+
+    mkdir -p "$RUN_DIR" "$EVIDENCE_DIR"
+    APP_BUNDLE="$RUN_DIR/TiziVerify.app"
+    CONTENTS="$APP_BUNDLE/Contents"
+    BUNDLE_ID="com.tizi.verify.$(basename "$RUN_DIR" | tr -cd 'A-Za-z0-9')"
+
+    rm -rf "$APP_BUNDLE"
+    mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources/bin" "$CONTENTS/Resources/rules"
+    cp "$TIZI_BIN" "$CONTENTS/MacOS/Tizi"
+    chmod +x "$CONTENTS/MacOS/Tizi"
+    if [[ -d "$BIN_DIR/Tizi_Tizi.bundle" ]]; then
+      cp -R "$BIN_DIR/Tizi_Tizi.bundle" "$CONTENTS/Resources/"
+    fi
+    cp -f "$REPO_ROOT/vendor/bin/sing-box" "$CONTENTS/Resources/bin/sing-box"
+    chmod +x "$CONTENTS/Resources/bin/sing-box"
+    cp -f "$REPO_ROOT/vendor/rules/"*.srs "$CONTENTS/Resources/rules/"
+
+    cat > "$CONTENTS/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleExecutable</key><string>Tizi</string>
+    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>TiziVerify</string>
+    <key>CFBundleDisplayName</key><string>TiziVerify</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0-verify</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+EOF
+    codesign --force --sign - "$CONTENTS/Resources/bin/sing-box" >&2
+    codesign --force --sign - "$APP_BUNDLE" >&2
+
+    ISO_HOME="$RUN_DIR/home"
+    DATA_DIR="$ISO_HOME/Library/Application Support/Tizi"
+    mkdir -p "$DATA_DIR" "$ISO_HOME/Library/Preferences"
+
+    PORTS_JSON="$(python3 - "$DATA_DIR" "$EMPTY" <<'PY'
+import json, os, socket, sys
+
+data_dir = sys.argv[1]
+empty = sys.argv[2] == "1"
+
+def pick_port(start, end):
+    for p in range(start, end + 1):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", p))
+            s.close()
+            return p
+        except OSError:
+            s.close()
+    raise RuntimeError(f"No free port in {start}-{end}")
+
+mixed_port = pick_port(27890, 27990)
+api_port = pick_port(29090, 29190)
+
+node_a_id = "11111111-1111-4111-8111-111111111111"
+node_b_id = "22222222-2222-4222-8222-222222222222"
+sub_id = "33333333-3333-4333-8333-333333333333"
+
+settings = {
+    "singBoxPath": "",
+    "rulesDirectory": "",
+    "mixedPort": mixed_port,
+    "clashAPIPort": api_port,
+    "allowLAN": False,
+    "autoSystemProxy": False,
+    "showSpeedInMenuBar": False,
+    "routingMode": "rule",
+    "autoSelectEnabled": False,
+    "recentNodeIDs": [],
+    "quickNodeSortOrder": "original",
+    "autoRefreshLatency": False,
+    "latencyTestURL": "https://cp.cloudflare.com/generate_204",
+    "bypassDomains": ["127.0.0.1", "localhost"],
+    "customDirectDomains": [],
+    "customProxyDomains": [],
+    "serviceRoutes": {},
+    "smartRoutingEnabled": True,
+    "adaptiveRoutingEnabled": False,
+    "adBlockEnabled": False,
+    "autoConnectOnLaunch": False,
+    "hideServerAddress": False,
+    "hideDockIconWhenClosed": False,
+    "globalHotkeysEnabled": False,
+    "appearance": "system",
+    "subscriptionAutoUpdate": 0,
+    "tunEnabled": False,
+    "tunStack": "mixed",
+    "tunStrictRoute": True,
+    "selectedNodeId": None if empty else node_a_id,
+    "hasCompletedInitialImport": not empty
+}
+
+with open(os.path.join(data_dir, "settings.json"), "w") as f:
+    json.dump(settings, f, indent=2)
+
+if not empty:
+    nodes = [
+        {
+            "id": node_a_id,
+            "name": "🇯🇵 Tokyo Synthetic",
+            "protocolType": "shadowsocks",
+            "server": "198.51.100.10",
+            "port": 8388,
+            "password": "verify-password-a",
+            "method": "aes-256-gcm",
+            "transport": "raw",
+            "tlsMode": "none",
+            "alpn": [],
+            "allowInsecure": False,
+            "wireguardLocalAddresses": [],
+            "wireguardAllowedIPs": [],
+            "wireguardReserved": [],
+            "wireguardDNS": [],
+            "subscriptionId": sub_id,
+            "isPinned": True,
+            "createdAt": "2026-01-01T00:00:00Z"
+        },
+        {
+            "id": node_b_id,
+            "name": "🇸🇬 Singapore Synthetic",
+            "protocolType": "shadowsocks",
+            "server": "198.51.100.11",
+            "port": 8388,
+            "password": "verify-password-b",
+            "method": "aes-256-gcm",
+            "transport": "raw",
+            "tlsMode": "none",
+            "alpn": [],
+            "allowInsecure": False,
+            "wireguardLocalAddresses": [],
+            "wireguardAllowedIPs": [],
+            "wireguardReserved": [],
+            "wireguardDNS": [],
+            "subscriptionId": sub_id,
+            "isPinned": False,
+            "createdAt": "2026-01-01T00:01:00Z"
+        }
+    ]
+    subs = [
+        {
+            "id": sub_id,
+            "name": "Verification Sub",
+            "url": "https://example.invalid/verify-sub.txt",
+            "nodeCount": 2,
+            "isEnabled": False
+        }
+    ]
+    with open(os.path.join(data_dir, "nodes.json"), "w") as f:
+        json.dump(nodes, f, indent=2)
+    with open(os.path.join(data_dir, "subscriptions.json"), "w") as f:
+        json.dump(subs, f, indent=2)
+
+print(json.dumps({"mixed_port": mixed_port, "clash_api_port": api_port}))
+PY
+)"
+    MIXED_PORT="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["mixed_port"])' "$PORTS_JSON")"
+    CLASH_PORT="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["clash_api_port"])' "$PORTS_JSON")"
+
+    LOG_FILE="$RUN_DIR/app.log"
+    CFFIXED_USER_HOME="$ISO_HOME" HOME="$ISO_HOME" \
+      "$CONTENTS/MacOS/Tizi" >"$LOG_FILE" 2>&1 &
+    APP_PID=$!
+
+    BIN_MTIME="$(stat -f %m "$TIZI_BIN")"
+    python3 - "$RUN_DIR/state.json" "$APP_PID" "$BUNDLE_ID" "$APP_BUNDLE" "$ISO_HOME" "$DATA_DIR" "$EVIDENCE_DIR" "$MIXED_PORT" "$CLASH_PORT" "$BIN_MTIME" <<'PY'
+import json, sys
+state = {
+    "pid": int(sys.argv[2]),
+    "bundle_id": sys.argv[3],
+    "app_bundle": sys.argv[4],
+    "iso_home": sys.argv[5],
+    "data_dir": sys.argv[6],
+    "evidence_dir": sys.argv[7],
+    "mixed_port": int(sys.argv[8]),
+    "clash_api_port": int(sys.argv[9]),
+    "binary_mtime": int(sys.argv[10]),
+}
+with open(sys.argv[1], "w") as f:
+    json.dump(state, f, indent=2)
+PY
+
+    if ! "$AX_BIN" wait-window "$APP_PID" 15 >/dev/null; then
+      echo "Verification app failed to open main window. Log:" >&2
+      cat "$LOG_FILE" >&2 || true
+      kill -TERM "$APP_PID" 2>/dev/null || true
+      exit 1
+    fi
+    "$AX_BIN" activate "$APP_PID" >/dev/null
+    sleep 0.3
+
+    python3 - "$RUN_DIR/state.json" "$RUN_DIR" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    s = json.load(f)
+s["run_dir"] = sys.argv[2]
+print(json.dumps(s, indent=2))
+PY
+    ;;
+
+  doctor)
+    RUN_DIR=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --run-dir) RUN_DIR="$2"; shift 2 ;;
+        *) echo "Unknown flag: $1" >&2; exit 1 ;;
+      esac
+    done
+    [[ -n "$RUN_DIR" && -f "$RUN_DIR/state.json" ]] || { echo "Missing --run-dir or state.json" >&2; exit 1; }
+    ensure_ax_bin
+
+    APP_PID="$(read_state_field "$RUN_DIR" pid)"
+    BUNDLE_ID="$(read_state_field "$RUN_DIR" bundle_id)"
+    APP_BUNDLE="$(read_state_field "$RUN_DIR" app_bundle)"
+    DATA_DIR="$(read_state_field "$RUN_DIR" data_dir)"
+    MIXED_PORT="$(read_state_field "$RUN_DIR" mixed_port)"
+
+    "$AX_BIN" check-trust >/dev/null || { echo "FAIL: Accessibility trust disabled" >&2; exit 1; }
+    kill -0 "$APP_PID" 2>/dev/null || { echo "FAIL: App PID $APP_PID is not running" >&2; exit 1; }
+
+    PROC_CMD="$(ps -p "$APP_PID" -o command=)"
+    [[ "$PROC_CMD" == *"$APP_BUNDLE/Contents/MacOS/Tizi"* ]] || {
+      echo "FAIL: PID $APP_PID is not our verification bundle ($PROC_CMD)" >&2
+      exit 1
+    }
+    [[ "$BUNDLE_ID" != "com.tizi.client" ]] || { echo "FAIL: Bundle ID collides with live app" >&2; exit 1; }
+    [[ "$DATA_DIR" == "$RUN_DIR/"* ]] || { echo "FAIL: data_dir is not isolated inside run_dir" >&2; exit 1; }
+    [[ ! -f "$DATA_DIR/system-proxy-recovery.plist" ]] || {
+      echo "FAIL: Unexpected system-proxy-recovery.plist found in isolated data_dir" >&2
+      exit 1
+    }
+    WID="$("$AX_BIN" window-id "$APP_PID")"
+    echo "OK: pid=$APP_PID bundle_id=$BUNDLE_ID window_id=$WID mixed_port=$MIXED_PORT data_dir=$DATA_DIR"
+    ;;
+
+  ax)
+    SUBCMD="${1:-}"
+    [[ -n "$SUBCMD" ]] || usage
+    shift
+    RUN_DIR=""
+    PASS=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --run-dir) RUN_DIR="$2"; shift 2 ;;
+        *) PASS+=("$1"); shift ;;
+      esac
+    done
+    [[ -n "$RUN_DIR" && -f "$RUN_DIR/state.json" ]] || { echo "Missing --run-dir or state.json" >&2; exit 1; }
+    ensure_ax_bin
+    APP_PID="$(read_state_field "$RUN_DIR" pid)"
+    if [[ ${#PASS[@]} -gt 0 ]]; then
+      exec "$AX_BIN" "$SUBCMD" "$APP_PID" "${PASS[@]}"
+    else
+      exec "$AX_BIN" "$SUBCMD" "$APP_PID"
+    fi
+    ;;
+
+  screenshot)
+    RUN_DIR=""
+    OUT_FILE=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --run-dir) RUN_DIR="$2"; shift 2 ;;
+        --out) OUT_FILE="$2"; shift 2 ;;
+        *) echo "Unknown flag: $1" >&2; exit 1 ;;
+      esac
+    done
+    [[ -n "$RUN_DIR" && -n "$OUT_FILE" ]] || usage
+    ensure_ax_bin
+    APP_PID="$(read_state_field "$RUN_DIR" pid)"
+    mkdir -p "$(dirname "$OUT_FILE")"
+    "$AX_BIN" activate "$APP_PID" >/dev/null
+    sleep 0.2
+    WID="$("$AX_BIN" window-id "$APP_PID")"
+    screencapture -x -l "$WID" "$OUT_FILE"
+    [[ -s "$OUT_FILE" ]] || { echo "Screenshot empty: $OUT_FILE" >&2; exit 1; }
+    echo "saved $OUT_FILE (window_id=$WID)"
+    ;;
+
+  state)
+    RUN_DIR=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --run-dir) RUN_DIR="$2"; shift 2 ;;
+        *) echo "Unknown flag: $1" >&2; exit 1 ;;
+      esac
+    done
+    [[ -n "$RUN_DIR" && -f "$RUN_DIR/state.json" ]] || { echo "Missing --run-dir or state.json" >&2; exit 1; }
+
+    python3 - "$RUN_DIR/state.json" <<'PY'
+import json, os, socket, subprocess, sys, urllib.request
+
+with open(sys.argv[1]) as f:
+    st = json.load(f)
+
+pid = st["pid"]
+data_dir = st["data_dir"]
+mixed_port = st["mixed_port"]
+
+def pid_alive(p):
+    try:
+        os.kill(p, 0)
+        return True
+    except OSError:
+        return False
+
+child_sb_pids = []
+try:
+    out = subprocess.check_output(["pgrep", "-P", str(pid), "-f", "sing-box"], text=True).strip()
+    if out:
+        child_sb_pids = [int(x) for x in out.splitlines() if x.strip()]
+except subprocess.CalledProcessError:
+    pass
+
+def port_open(port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.5)
+    try:
+        s.connect(("127.0.0.1", port))
+        s.close()
+        return True
+    except OSError:
+        s.close()
+        return False
+
+def load_json(name):
+    p = os.path.join(data_dir, name)
+    if not os.path.exists(p):
+        return None
+    with open(p) as f:
+        return json.load(f)
+
+settings = load_json("settings.json") or {}
+nodes = load_json("nodes.json") or []
+subs = load_json("subscriptions.json") or []
+runtime = load_json("sing-box-runtime.json")
+
+clash = None
+if runtime and child_sb_pids:
+    api_cfg = (runtime.get("experimental") or {}).get("clash_api") or {}
+    ctrl = api_cfg.get("external_controller")
+    secret = api_cfg.get("secret", "")
+    if ctrl:
+        headers = {"Authorization": f"Bearer {secret}"} if secret else {}
+        clash = {"controller": ctrl}
+        for key, path in [("configs", "/configs"), ("proxy_group", "/proxies/proxy")]:
+            try:
+                req = urllib.request.Request(f"http://{ctrl}{path}", headers=headers)
+                with urllib.request.urlopen(req, timeout=2) as resp:
+                    clash[key] = json.loads(resp.read().decode("utf-8"))
+            except Exception as e:
+                clash[key + "_error"] = str(e)
+
+out = {
+    "app_pid": pid,
+    "app_alive": pid_alive(pid),
+    "sing_box_child_pids": child_sb_pids,
+    "mixed_port": mixed_port,
+    "mixed_port_listening": port_open(mixed_port),
+    "settings_summary": {
+        "routingMode": settings.get("routingMode"),
+        "mixedPort": settings.get("mixedPort"),
+        "selectedNodeId": settings.get("selectedNodeId"),
+        "autoSystemProxy": settings.get("autoSystemProxy"),
+        "tunEnabled": settings.get("tunEnabled"),
+        "hideServerAddress": settings.get("hideServerAddress"),
+        "appearance": settings.get("appearance"),
+        "customProxyDomains": settings.get("customProxyDomains", []),
+        "customDirectDomains": settings.get("customDirectDomains", []),
+    },
+    "node_count": len(nodes),
+    "node_names": [n.get("name") for n in nodes],
+    "subscription_count": len(subs),
+    "subscription_names": [s.get("name") for s in subs],
+    "clash_api": {
+        "controller": clash.get("controller") if clash else None,
+        "mode": (clash.get("configs") or {}).get("mode") if clash else None,
+        "selected_outbound": (clash.get("proxy_group") or {}).get("now") if clash else None,
+    } if clash else None,
+}
+print(json.dumps(out, indent=2, ensure_ascii=False))
+PY
+    ;;
+
+  cleanup)
+    RUN_DIR=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --run-dir) RUN_DIR="$2"; shift 2 ;;
+        *) echo "Unknown flag: $1" >&2; exit 1 ;;
+      esac
+    done
+    [[ -n "$RUN_DIR" ]] || usage
+
+    if [[ -f "$RUN_DIR/state.json" ]]; then
+      APP_PID="$(read_state_field "$RUN_DIR" pid)"
+      EVIDENCE_DIR="$(read_state_field "$RUN_DIR" evidence_dir)"
+      CHILD_PIDS="$(pgrep -P "$APP_PID" 2>/dev/null || true)"
+
+      if kill -0 "$APP_PID" 2>/dev/null; then
+        kill -TERM "$APP_PID" 2>/dev/null || true
+        for _ in $(seq 1 40); do
+          kill -0 "$APP_PID" 2>/dev/null || break
+          sleep 0.1
+        done
+        if kill -0 "$APP_PID" 2>/dev/null; then
+          kill -KILL "$APP_PID" 2>/dev/null || true
+        fi
+      fi
+      for cp in $CHILD_PIDS; do
+        if kill -0 "$cp" 2>/dev/null; then
+          kill -TERM "$cp" 2>/dev/null || true
+          sleep 0.2
+          kill -KILL "$cp" 2>/dev/null || true
+        fi
+      done
+    else
+      EVIDENCE_DIR=""
+    fi
+
+    rm -rf "$RUN_DIR/TiziVerify.app" "$RUN_DIR/home" "$RUN_DIR/state.json" "$RUN_DIR/app.log"
+    rmdir "$RUN_DIR" 2>/dev/null || true
+    echo "cleaned run_dir=$RUN_DIR preserved_evidence=$EVIDENCE_DIR"
+    ;;
+
+  *)
+    usage
+    ;;
+esac
