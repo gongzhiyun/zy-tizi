@@ -818,7 +818,7 @@ struct AutomaticNodeRow: View {
                     .opacity(enabled ? 1 : 0.5)
             }
 
-            Toggle("", isOn: Binding(get: { appState.settings.autoSelectEnabled }, set: appState.setAutoSelectEnabled))
+            Toggle("", isOn: Binding(get: { appState.settings.autoSelectEnabled }, set: { appState.setAutoSelectEnabled($0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)

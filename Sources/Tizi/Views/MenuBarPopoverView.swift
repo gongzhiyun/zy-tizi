@@ -148,7 +148,7 @@ struct MenuBarPopoverView: View {
                                 .foregroundStyle(.secondary)
                             Toggle("", isOn: Binding(
                                 get: { appState.settings.autoSelectEnabled },
-                                set: appState.setAutoSelectEnabled
+                                set: { appState.setAutoSelectEnabled($0) }
                             ))
                             .labelsHidden()
                             .toggleStyle(.switch)

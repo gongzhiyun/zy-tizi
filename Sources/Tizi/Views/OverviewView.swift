@@ -244,10 +244,10 @@ struct OverviewView: View {
                     appState.saveSettings()
                 }
             ))
-            Picker(L10n.tr("外观"), selection: Binding(get: { appState.settings.appearance }, set: appState.setAppearance)) {
+            Picker(L10n.tr("外观"), selection: Binding(get: { appState.settings.appearance }, set: { appState.setAppearance($0) })) {
                 ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
             }
-            Picker(L10n.tr("语言"), selection: Binding(get: { appState.settings.language }, set: appState.setLanguage)) {
+            Picker(L10n.tr("语言"), selection: Binding(get: { appState.settings.language }, set: { appState.setLanguage($0) })) {
                 ForEach(AppLanguage.allCases) { Text($0.title).tag($0) }
             }
         } label: {

@@ -13,14 +13,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Select Xcode 26.3 (Swift 6.2)
-        run: |
-          if [[ -d "/Applications/Xcode_26.3.app/Contents/Developer" ]]; then
-            sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
-          fi
-          xcodebuild -version
-          swift --version
-
       - name: Run Swift tests
         run: swift test
 
