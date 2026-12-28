@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-28
+
+### Changed
+- Added a native macOS layered app icon (`AppIcon.icon`) and shared vector Tizi logo across the app.
+- Improved main window spacing and made the Network Activity throughput chart adapt dynamically to available space.
+- Simplified subscription list cards by removing raw subscription URLs (keeping URLs accessible in the edit sheet and copy action) and merging update time and node diff onto one aligned row.
+- Refined Overview and main window toolbar controls for macOS Liquid Glass: replaced harsh solid active toggle pills with semantic icon-tinted glass buttons, unified button typography and icon scale, and harmonized the appearance toggle glyph with the toolbar menu icon.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added
