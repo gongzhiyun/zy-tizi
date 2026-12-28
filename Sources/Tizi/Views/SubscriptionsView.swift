@@ -30,7 +30,7 @@ struct SubscriptionsView: View {
                 }
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 14) {
+                    LazyVStack(spacing: 18) {
                         ForEach(appState.subscriptions) { sub in
                             SubscriptionCard(
                                 subscription: sub,
@@ -75,11 +75,10 @@ struct SubscriptionsView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
-                        .padding(.top, 4)
                     }
                     .frame(maxWidth: 780)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
                 }
                 .tiziSoftScrollEdge()
@@ -270,15 +269,15 @@ private struct SubscriptionCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
                 SettingsIconBadge(
                     symbol: "antenna.radiowaves.left.and.right",
                     color: .tiziAccent,
                     size: 38
                 )
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .center, spacing: 8) {
                         Text(subscription.name)
                             .font(.system(size: 15, weight: .semibold))
@@ -415,7 +414,7 @@ private struct SubscriptionCard: View {
                 .padding(.leading, 52)
             }
         }
-        .padding(18)
+        .padding(20)
         .tiziInsetGroup()
     }
 }

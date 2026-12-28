@@ -132,16 +132,20 @@ struct MainWindowView: View {
             sidebarItem(.overview)
             sidebarItem(.connections)
             sidebarItem(.diagnosis)
-            Section(L10n.tr("配置")) {
+            Section {
                 sidebarItem(.nodes)
                 sidebarItem(.rules)
                 sidebarItem(.subscriptions)
+            } header: {
+                Text(L10n.tr("配置"))
+                    .padding(.bottom, 4)
             }
         }
         .listStyle(.sidebar)
         .scrollContentBackground(frostedGlass ? .hidden : .automatic)
+        .padding(.top, 10)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 Button {
                     appState.selectedTabRaw = SidebarTab.settings.rawValue
                 } label: {
@@ -157,7 +161,7 @@ struct MainWindowView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .frame(height: 36)
                     .background {
                         if selectedTab == .settings {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -179,7 +183,7 @@ struct MainWindowView: View {
                     HStack(spacing: 9) {
                         TiziLogo(size: 26)
                             .opacity(inactive ? 0.65 : 1)
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text("Tizi")
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(inactive ? .secondary : .primary)
@@ -209,7 +213,7 @@ struct MainWindowView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.bottom, 14)
             .padding(.top, 4)
         }
         .navigationSplitViewColumnWidth(min: 176, ideal: 196, max: 246)
@@ -225,7 +229,7 @@ struct MainWindowView: View {
                 .foregroundStyle(inactive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.tiziAccent))
         }
         .badge(tab == .connections && appState.connectionStatus.isConnected ? appState.connectionSummary.activeCount : 0)
-        .padding(.vertical, 3)
+        .padding(.vertical, 5)
         .tag(tab)
     }
 

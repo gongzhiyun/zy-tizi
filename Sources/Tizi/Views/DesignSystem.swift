@@ -225,9 +225,9 @@ private struct InsetGroupSurfaceModifier: ViewModifier {
                     }
                 }
                 .shadow(
-                    color: Color.black.opacity(scheme == .dark ? 0.18 : 0.055),
-                    radius: scheme == .dark ? 10 : 7,
-                    y: scheme == .dark ? 3 : 2
+                    color: Color.black.opacity(scheme == .dark ? 0.12 : 0.04),
+                    radius: 8,
+                    y: 2
                 )
             } else {
                 shape.fill(Color.tiziSurface)
@@ -358,7 +358,7 @@ struct TiziEmptyStateView<Actions: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 18) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(symbolColor.opacity(scheme == .dark ? 0.16 : 0.10))
@@ -373,13 +373,14 @@ struct TiziEmptyStateView<Actions: View>: View {
             .frame(width: 54, height: 54)
             .accessibilityHidden(true)
 
-            VStack(spacing: 5) {
+            VStack(spacing: 8) {
                 Text(title)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
                 Text(description)
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .lineSpacing(3)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 340)
             }
@@ -973,7 +974,7 @@ struct LatencyPill: View {
 
 struct TrafficSparklineView: View {
     let samples: [TrafficSample]
-    let height: CGFloat
+    var height: CGFloat?
     var inspectedIndex: Int? = nil
     var compact = false
     var duration: TimeInterval?

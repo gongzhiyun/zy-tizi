@@ -66,8 +66,8 @@ struct NodesView: View {
                     Spacer()
                     RoutingModePicker().fixedSize()
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
                 scopeBar
                 Divider()
             }
@@ -75,7 +75,7 @@ struct NodesView: View {
             if appState.isTestingAll {
                 ProgressView(value: Double(appState.testProgress), total: Double(appState.testTotal))
                     .progressViewStyle(.linear)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 24)
                     .padding(.top, 8)
             }
 
@@ -291,7 +291,7 @@ struct NodesView: View {
         @Bindable var appState = appState
         let regions = appState.availableRegions
 
-        return HStack(spacing: 9) {
+        return HStack(spacing: 12) {
             ScopeToggleButton(
                 title: L10n.tr("仅收藏"),
                 icon: appState.nodesPinnedOnly ? "star.fill" : "star",
@@ -366,8 +366,8 @@ struct NodesView: View {
                     .fixedSize()
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
     }
 
     private func nodeSummary(_ list: [ProxyNode]) -> some View {
@@ -477,11 +477,12 @@ struct NodesView: View {
         @Bindable var appState = appState
         return ScrollViewReader { scroll in
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 14) {
                     if appState.nodes.count > 1 && appState.nodesSearchText.isEmpty && !hasFilters {
                         AutomaticNodeRow()
-                            .padding(5)
+                            .padding(8)
                             .tiziInsetGroup()
+                            .padding(.bottom, 6)
                     }
 
                     HStack {
@@ -504,8 +505,7 @@ struct NodesView: View {
                         .fixedSize()
                         .accessibilityLabel(L10n.tr("排序方式"))
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.top, 3)
+                    .padding(.horizontal, 6)
 
                     LazyVStack(spacing: 2) {
                         ForEach(Array(list.enumerated()), id: \.element.id) { index, node in
@@ -571,12 +571,12 @@ struct NodesView: View {
                             }
                         }
                     }
-                    .padding(6)
+                    .padding(8)
                     .tiziInsetGroup(cornerRadius: 16)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-                .padding(.bottom, multiSelectedIDs.isEmpty ? 16 : 64)
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, multiSelectedIDs.isEmpty ? 24 : 64)
             }
             .tiziSoftScrollEdge()
             .focusable()
@@ -813,7 +813,7 @@ private struct NodeRowCard: View {
         let activeTint: Color = isConnected ? (isTunActive ? .tiziTun : .tiziConnected) : .tiziAccent
 
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 if isMultiSelecting {
                     Image(systemName: isMultiSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 14))
@@ -830,7 +830,7 @@ private struct NodeRowCard: View {
                 }
                 .frame(width: 30)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(label.title)
                         .font(.body.weight(isSelected || isConnected ? .semibold : .medium))
                         .lineLimit(1)
@@ -919,7 +919,7 @@ private struct NodeRowCard: View {
         }
         .buttonStyle(HoverHighlightButtonStyle(radius: 6))
         .padding(.horizontal, 12)
-        .frame(height: 54)
+        .frame(height: 58)
         .background {
             let rowShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
             if isMultiSelected {

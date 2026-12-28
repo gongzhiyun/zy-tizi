@@ -121,7 +121,7 @@ struct ConnectionsView: View {
                             .background(Color.tiziAccent.opacity(0.1), in: Capsule())
                             Spacer()
                         }
-                        .padding(.horizontal, 20).padding(.bottom, 10)
+                        .padding(.horizontal, 24).padding(.bottom, 14)
                     }
                     Divider()
                     let items = filteredConnections
@@ -208,7 +208,7 @@ struct ConnectionsView: View {
     // MARK: - Scope Bar
 
     private var scopeBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             Picker(L10n.tr("连接类型"), selection: Binding(
                 get: { filter },
                 set: { appState.connectionsFilterRaw = $0.rawValue }
@@ -245,8 +245,8 @@ struct ConnectionsView: View {
             .font(.caption.monospacedDigit())
             .numericRoll(reduceMotion: reduceMotion)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
     }
 
     private var liveStatus: some View {
@@ -276,7 +276,7 @@ struct ConnectionsView: View {
                 return (a.host, a.app) < (b.host, b.app)
             }
             let current = selectedGroup.flatMap { groups[$0] != nil ? $0 : nil } ?? keys.first!
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 16) {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(keys, id: \.self) { key in
@@ -327,17 +327,17 @@ struct ConnectionsView: View {
                 .tiziSoftScrollEdge()
                 .frame(minWidth: 215, maxWidth: 314)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 24).padding(.vertical, 18)
             .onAppear { selectedGroup = current }
             .onChange(of: current) { selectedGroup = current }
         } else {
             let peak = max(1, items.map { $0.download + $0.upload }.max() ?? 1)
             ScrollView {
                 LazyVStack(spacing: 0) { rows(items, peak: peak) }
-                    .padding(5)
+                    .padding(8)
                     .tiziInsetGroup(cornerRadius: 16)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 18)
             }
             .tiziSoftScrollEdge()
         }
@@ -593,7 +593,7 @@ struct NetworkDiagnosisView: View {
                     }
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 18) {
                             HStack {
                                 Picker(L10n.tr("诊断模式"), selection: $tab) {
                                     ForEach(DiagnosisTab.allCases) { item in
@@ -613,11 +613,12 @@ struct NetworkDiagnosisView: View {
                                     BandwidthTestSection()
                                 }
                             }
-                            .padding(20)
+                            .padding(22)
                             .tiziInsetGroup(cornerRadius: 16)
                         }
                         .frame(maxWidth: 780)
-                        .padding(20)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 20)
                         .frame(maxWidth: .infinity)
                     }
                     .tiziSoftScrollEdge()
@@ -981,7 +982,7 @@ private struct ConnectionRowCard: View {
             .help(L10n.tr("断开此连接"))
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, 9)
         .background {
             let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
             ZStack(alignment: .leading) {

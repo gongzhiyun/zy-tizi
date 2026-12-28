@@ -40,36 +40,47 @@ struct OverviewView: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width < 704
-            let noticeHeight: CGFloat = appState.hasProxyConnectivityIssue || appState.hasPendingChanges ? 49 : 0
-            let chartHeight = max(100, min(240, geometry.size.height - 545 - noticeHeight))
+            let spacing: CGFloat = compact ? 14 : 18
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: spacing) {
                     if let node = appState.selectedNode {
                         networkRow(node, compact: compact)
                     } else {
-                        HStack(spacing: 12) {
+                        let welcome = HStack(spacing: 12) {
                             TiziLogo(size: 36)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 Text(L10n.tr("欢迎使用 Tizi")).font(.headline)
                                 Text(L10n.tr("导入订阅或节点即可开始使用")).font(.caption).foregroundStyle(.secondary)
                             }
-                            Spacer()
+                        }
+                        let actions = HStack(spacing: 12) {
                             Button(L10n.tr("从剪贴板导入")) { appState.importFromClipboard() }
                                 .buttonStyle(.borderedProminent)
                             Button(L10n.tr("添加订阅")) { appState.selectedTabRaw = SidebarTab.subscriptions.rawValue }
                             Button(L10n.tr("添加节点")) { appState.selectedTabRaw = SidebarTab.nodes.rawValue }
                         }
-                        .padding(14)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 16) {
+                                welcome
+                                Spacer(minLength: 0)
+                                actions
+                            }
+                            VStack(alignment: .leading, spacing: 14) {
+                                welcome
+                                actions
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(compact ? 14 : 20)
                         .tiziInsetGroup(cornerRadius: 16)
                     }
                     notices
-                    ActivityPanel(compact: compact, height: chartHeight)
+                    ActivityPanel(compact: compact, spacing: spacing)
                 }
                 .frame(maxWidth: 1100)
-                .padding(.horizontal, compact ? 14 : 22)
-                .padding(.top, 10)
-                .padding(.bottom, 18)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, compact ? 16 : 24)
+                .padding(.vertical, spacing)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
             }
             .tiziSoftScrollEdge()
         }
@@ -405,7 +416,7 @@ struct OverviewView: View {
         }
         .lineLimit(1)
         .padding(.horizontal, compact ? 10 : 14)
-        .frame(height: 42)
+        .frame(height: compact ? 44 : 48)
         .tiziInsetGroup(cornerRadius: 14)
     }
 
@@ -522,7 +533,7 @@ struct OverviewView: View {
 private struct ActivityPanel: View {
     @Environment(AppState.self) private var appState
     let compact: Bool
-    let height: CGFloat
+    let spacing: CGFloat
     @State private var duration = 60
     @State private var frozen: (traffic: [TrafficSample], apps: [ActivitySnapshot])?
     @State private var hover: CGFloat?
@@ -554,8 +565,8 @@ private struct ActivityPanel: View {
             history.lastIndex { $0.timestamp <= sample.timestamp.addingTimeInterval(0.5) }
         } ?? history.indices.last
         let recent: ArraySlice<ActivitySnapshot> = frame.map { history[...$0].suffix(22) } ?? []
-        VStack(spacing: 14) {
-            HStack(alignment: .top, spacing: compact ? 12 : 28) {
+        VStack(spacing: 16) {
+            HStack(alignment: .top, spacing: compact ? 12 : 32) {
                 let reading = inspected ?? data.last
                 metric(L10n.tr("下载"), value: Formatters.speed(reading?.downBytesPerSec ?? 0), icon: "arrow.down", color: .tiziDownload)
                 metric(L10n.tr("上传"), value: Formatters.speed(reading?.upBytesPerSec ?? 0), icon: "arrow.up", color: .tiziUpload)
@@ -596,9 +607,9 @@ private struct ActivityPanel: View {
             }
             chart(data, cursor: cursor)
         }
-        .padding(.horizontal, compact ? 14 : 20)
-        .padding(.top, 16)
-        .padding(.bottom, 14)
+        .padding(.horizontal, compact ? 16 : 22)
+        .padding(.top, spacing)
+        .padding(.bottom, 16)
         .tiziInsetGroup(cornerRadius: 16)
         .onChange(of: appState.connectedSince) {
             frozen = nil
@@ -606,14 +617,15 @@ private struct ActivityPanel: View {
             hover = nil
         }
 
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: spacing) {
             applications(recent, time: inspected?.timestamp ?? frozen?.traffic.last?.timestamp)
-            VStack(spacing: 14) {
+            VStack(spacing: spacing) {
                 latency
                 usage
             }
             .frame(minWidth: compact ? 220 : 272, maxWidth: compact ? 256 : 340)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func metric(_ title: String, value: String, icon: String, color: Color) -> some View {
@@ -633,9 +645,10 @@ private struct ActivityPanel: View {
 
     private func chart(_ data: [TrafficSample], cursor: Int?) -> some View {
         let peak = max(16 * 1024, data.map { max($0.upBytesPerSec, $0.downBytesPerSec) }.max() ?? 0)
-        return HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 6) {
-                TrafficSparklineView(samples: data, height: height, inspectedIndex: cursor, duration: Double(duration))
+        return Grid(horizontalSpacing: 10, verticalSpacing: 6) {
+            GridRow {
+                TrafficSparklineView(samples: data, inspectedIndex: cursor, duration: Double(duration))
+                    .frame(minHeight: compact ? 96 : 64, maxHeight: 240)
                     .overlay {
                         GeometryReader { geo in
                             let width = max(1, geo.size.width - 8)
@@ -683,6 +696,19 @@ private struct ActivityPanel: View {
                         }
                     }
 
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(Formatters.speed(peak))
+                    Spacer(minLength: 0)
+                    Text(Formatters.speed(peak / 2))
+                        .opacity(data.isEmpty ? 0.5 : 1)
+                    Spacer(minLength: 0)
+                    Text("0")
+                }
+                .frame(width: 62, alignment: .trailing)
+                .gridCellUnsizedAxes(.vertical)
+            }
+
+            GridRow {
                 HStack(spacing: 0) {
                     ForEach(0..<5) { tick in
                         if tick > 0 { Spacer() }
@@ -698,16 +724,6 @@ private struct ActivityPanel: View {
                 }
                 .padding(.horizontal, 4)
             }
-
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(Formatters.speed(peak))
-                Spacer(minLength: 0)
-                Text(Formatters.speed(peak / 2))
-                    .opacity(data.isEmpty ? 0.5 : 1)
-                Spacer(minLength: 0)
-                Text("0")
-            }
-            .frame(width: 62, height: height, alignment: .trailing)
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
@@ -735,7 +751,7 @@ private struct ActivityPanel: View {
                 .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
             }
             .padding(.horizontal, 6)
-            .padding(.bottom, 10)
+            .padding(.bottom, 12)
 
             if apps.isEmpty {
                 VStack(spacing: 8) {
@@ -791,10 +807,10 @@ private struct ActivityPanel: View {
                 }
             }
         }
-        .padding(.horizontal, compact ? 10 : 12)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, minHeight: 320, maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, compact ? 10 : 16)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .tiziInsetGroup(cornerRadius: 16)
     }
 
@@ -860,9 +876,9 @@ private struct ActivityPanel: View {
                 }
             }
         }
-        .padding(.horizontal, compact ? 14 : 18)
+        .padding(.horizontal, compact ? 14 : 20)
         .padding(.vertical, 16)
-        .frame(height: 153, alignment: .top)
+        .frame(minHeight: 150, maxHeight: .infinity, alignment: .top)
         .tiziInsetGroup(cornerRadius: 16)
     }
 
@@ -944,9 +960,9 @@ private struct ActivityPanel: View {
             .font(.caption.monospacedDigit())
             .lineLimit(1).minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, compact ? 14 : 18)
+        .padding(.horizontal, compact ? 14 : 20)
         .padding(.vertical, 16)
-        .frame(height: 153, alignment: .top)
+        .frame(minHeight: 150, maxHeight: .infinity, alignment: .top)
         .tiziInsetGroup(cornerRadius: 16)
     }
 }

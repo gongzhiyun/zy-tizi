@@ -585,7 +585,7 @@ struct RulesView: View {
     var body: some View {
         let domains = appState.settings.domainRoutes.keys.sorted()
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 24) {
                 if appState.activeRoutingMode != .rule {
                     HStack(spacing: 10) {
                         Image(systemName: "info.circle.fill")
@@ -607,7 +607,7 @@ struct RulesView: View {
                     .tiziInsetGroup(cornerRadius: 14, tint: .tiziAccent)
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .center) {
                         Text(L10n.tr("网站规则"))
                             .font(.headline)
@@ -633,17 +633,18 @@ struct RulesView: View {
                     if domains.isEmpty {
                         HStack(spacing: 12) {
                             SettingsIconBadge(symbol: "globe", color: .tiziAccent, size: 32)
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text(L10n.tr("暂无自定义域名规则"))
                                     .font(.callout.weight(.medium))
                                 Text(L10n.tr("智能分流时生效，域名规则包含子域名并优先于服务规则。可在「连接」中右键添加，或点击「编辑规则…」。"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineSpacing(3)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
                         }
-                        .padding(16)
+                        .padding(20)
                         .tiziInsetGroup(cornerRadius: 16)
                     } else {
                         VStack(spacing: 0) {
@@ -654,12 +655,12 @@ struct RulesView: View {
                                     Spacer()
                                     DomainPicker(host: domain, undo: $undo)
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 12)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 14)
                                 if domain != domains.last {
                                     Divider()
                                         .opacity(0.6)
-                                        .padding(.horizontal, 16)
+                                        .padding(.horizontal, 20)
                                 }
                             }
                         }
@@ -672,7 +673,7 @@ struct RulesView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text(L10n.tr("服务规则"))
                         .font(.headline)
 
@@ -721,12 +722,12 @@ struct RulesView: View {
                                 .fixedSize()
                                 .accessibilityLabel(L10n.tr("\(service.title) 分流策略", "\(service.title) routing policy"))
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 14)
                             if service != RoutingService.allCases.last {
                                 Divider()
                                     .opacity(0.6)
-                                    .padding(.horizontal, 16)
+                                    .padding(.horizontal, 20)
                             }
                         }
                     }
@@ -734,7 +735,8 @@ struct RulesView: View {
                 }
             }
             .frame(maxWidth: 780)
-            .padding(20)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
         .tiziSoftScrollEdge()
