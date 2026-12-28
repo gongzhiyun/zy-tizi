@@ -6,18 +6,22 @@ labels: bug
 ---
 
 ## Environment / 环境信息
-- **Tizi version / 版本**: (e.g. `1.0.0`)
-- **macOS version / 系统版本**: (e.g. `macOS 15.2`, Apple Silicon / Intel)
-- **Mode / 模式**: System Proxy / TUN
 
-## Steps to Reproduce / 复现步骤
+- **Tizi version / 版本**: (for example, `1.0.1`)
+- **macOS version / 系统版本**: (for example, `macOS 15.2`, Apple Silicon or Intel)
+- **Mode / 模式**: System Proxy or TUN
+
+## Steps to reproduce / 复现步骤
+
 1.
 2.
 3.
 
-## Expected vs. Actual Behavior / 预期与实际结果
-- **Expected**:
-- **Actual**:
+## Expected and actual behavior / 预期与实际结果
 
-## Logs or Screenshots / 日志或截图
-*(Please enable Privacy Mode or redact server addresses, keys, and IPs before posting.)*
+- **Expected / 预期**:
+- **Actual / 实际**:
+
+## Logs or screenshots / 日志或截图
+
+Enable **Privacy Mode** or redact server addresses, keys, and IP addresses before you post.

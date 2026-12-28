@@ -1,28 +1,38 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed
+
+- Switched the source code license to the MIT + No Capture License (`MITNC-1.1`).
 
 ## [1.0.1] - 2026-12-28
 
+### Added
+
+- Layered macOS app icon (`Sources/Tizi/AppIcon.icon`) and shared vector Tizi logo across the app.
+
 ### Changed
-- Added a native macOS layered app icon (`AppIcon.icon`) and shared vector Tizi logo across the app.
-- Improved main window spacing and made the Network Activity throughput chart adapt dynamically to available space.
-- Simplified subscription list cards by removing raw subscription URLs (keeping URLs accessible in the edit sheet and copy action) and merging update time and node diff onto one aligned row.
-- Refined Overview and main window toolbar controls for macOS Liquid Glass: replaced harsh solid active toggle pills with semantic icon-tinted glass buttons, unified button typography and icon scale, and harmonized the appearance toggle glyph with the toolbar menu icon.
+
+- Adjusted main window spacing and made the **Network Activity** throughput chart adapt to available window space.
+- Removed raw subscription URLs from subscription list cards while keeping URLs in the edit sheet and copy action. Moved the update time and node diff onto one aligned row.
+- Updated **Network Activity** and main window toolbar controls for macOS Liquid Glass. Replaced solid active toggle pills with semantic icon-tinted glass buttons, unified button typography and icon scale, and aligned the appearance toggle glyph with the toolbar menu icon.
 
 ## [1.0.0] - 2026-12-28
 
 ### Added
-- Native macOS SwiftUI client (`macOS 14+`) with translucent frosted glass styling, light/dark/system appearance, and menu bar quick panel.
-- Self-contained standalone `.app` bundle with embedded `sing-box` core and GeoSite / GeoIP / AdBlock `.srs` rule sets.
-- Multi-protocol proxy support: VLESS (including Reality / Vision), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS5, and HTTP.
-- Native WireGuard client support: `.conf` import/export, `wireguard://` / `wg://` links, Clash YAML, Curve25519 key-pair generation, QR code sharing, and zero-restart hot switching.
-- Smart Routing, Global Proxy, and Direct Only modes with adaptive website route probing, custom domain/service rules, and optional ad/tracker blocking.
-- Privileged System Proxy Helper (`SMAppService` + XPC with crash-safe recovery journal) and one-click TUN virtual interface mode with automatic watchdog cleanup.
-- Network Activity dashboard with real-time traffic sparkline, per-app rates, latency monitoring, active connections inspector, website diagnostics, and Cloudflare throughput speed test.
-- Specific network interface display in the status bar (`SCDynamicStore` / `SCNetworkInterface`) with clickable detail popover (IPv4/IPv6, subnet mask, router, DNS, MAC, active physical interfaces) and Privacy Mode masking.
-- Live Chinese / English UI language switching (`System`, `简体中文`, `English`) without app restart.
-- Subscription management with auto-update intervals, traffic/expiry badges, batch HTTPS latency testing, and backup/restore export.
+
+- Native macOS SwiftUI client for macOS 14.0 and later with optional frosted glass windows, **Light**, **Dark**, and **System** appearances, and a menu bar quick panel.
+- Standalone `Tizi.app` bundle with an embedded `sing-box` core and precompiled GeoSite, GeoIP, and ad-blocking `.srs` rule sets.
+- Support for nine proxy protocols: VLESS with Reality and Vision, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS5, and HTTP.
+- Native WireGuard client for `.conf` import and export, `wireguard://` and `wg://` links, Clash YAML, Curve25519 key-pair generation, QR code sharing, and hot switching without a core restart.
+- **Smart Routing**, **Global Proxy**, and **Direct Only** modes with adaptive website route probing, custom domain and service rules, and optional ad and tracker blocking.
+- Privileged `SMAppService` XPC System Proxy Helper (`TiziProxyHelper`) with a crash-recovery journal, plus TUN virtual interface mode with a parent-PID and lock-file watchdog.
+- **Network Activity** dashboard with real-time traffic charts, per-app rates, latency telemetry, active connections inspector, website diagnostics, and Cloudflare throughput testing.
+- Active physical network interface status bar item (`SCDynamicStore` and `SCNetworkInterface`) with a detail popover for IPv4, IPv6, subnet mask, router, DNS, MAC address, and other active interfaces, masked in **Privacy Mode**.
+- Live interface language switching across **System**, **简体中文**, and **English** without restarting the app.
+- Subscription management with scheduled updates, traffic and expiration badges, batch HTTPS latency testing, and configuration backup and restore.

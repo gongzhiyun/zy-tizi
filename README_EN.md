@@ -1,8 +1,7 @@
 # Tizi
 
 <p align="center">
-  <strong>Native macOS SwiftUI Standalone Proxy Client</strong><br>
-  Crafted for Apple-native translucency, minimal workflows, and zero external dependencies
+  <strong>Standalone macOS proxy client built with SwiftUI and <code>sing-box</code></strong>
 </p>
 
 <p align="center">
@@ -16,104 +15,116 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="License MITNC-1.1"></a>
 </p>
 
----
+Tizi is a native macOS proxy client with no external runtime dependencies. It bundles the `sing-box` core and routing rule sets inside `Tizi.app`, and it stores all user data in `~/Library/Application Support/Tizi/`.
 
-## Highlights
+## Features
 
-- **100% Self-Contained Bundle**: `Tizi.app` embeds the `sing-box` core and GeoSite / GeoIP / AdBlock `.srs` rule sets with zero external app dependencies. All user data is stored cleanly in `~/Library/Application Support/Tizi/`.
-- **Native macOS UI & Live Bilingual Switch**: Built in pure SwiftUI with Light / Dark / System appearance, translucent frosted glass surfaces, a menu bar quick panel, and instant **System / 简体中文 / English** language switching without restarting.
-- **Network Activity & Active Interface Inspector**:
-  - Real-time traffic sparkline, per-app throughput, latency telemetry, and daily/monthly usage summaries.
-  - Displays the concrete active physical network adapter in the status bar (e.g., `VOS_5G en8`, `Wi-Fi en0`) with a clickable detail popover showing IPv4/IPv6, subnet mask, router, DNS, MAC address, and other active physical interfaces — fully integrated with Privacy Mode masking.
-- **Smart Routing & Diagnostics**:
-  - Supports **Smart Routing**, **Global Proxy**, and **Direct Only** modes.
-  - Automatically compares direct vs. proxy paths on repeated HTTPS failures (cached for 30 minutes), with built-in connectivity probes, website route diagnosis, and Cloudflare throughput testing.
-  - Custom direct/proxy domain rules, per-service overrides, and optional ad/tracker blocking (local DNS detection and direct probing can both be disabled in Advanced Settings).
-- **Multi-Protocol & Native WireGuard Support**:
-  - Supports VLESS (Reality / Vision), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS5, and HTTP.
-  - First-class WireGuard support: `.conf` import/export, `wireguard://` / `wg://` links, Clash YAML, Curve25519 key-pair generation, official-app-compatible QR codes, and zero-restart hot switching across protocols.
-- **System Proxy Helper & TUN Mode**:
-  - Built-in `SMAppService` + XPC privileged System Proxy Helper with a crash-safe recovery journal so macOS proxy settings are always restored cleanly.
-  - One-click TUN virtual interface mode capturing terminal tools (`curl`, `git`, `ssh`, `npm`, `brew`, `docker`) and system traffic, with automatic watchdog teardown on disconnect or quit requiring no second prompt.
-- **Subscriptions & Privacy Mode**: Scheduled subscription auto-updates, traffic/expiration indicators, batch HTTPS latency testing, backup & restore, Privacy Mode masking, and global shortcuts.
+Tizi provides these core capabilities on macOS 14.0 and later:
 
----
+- **Self-contained app bundle.** `Tizi.app` embeds `sing-box` and four precompiled `.srs` rule sets: `geosite-cn.srs`, `geosite-private.srs`, `geosite-category-ads-all.srs`, and `geoip-cn.srs`.
+- **Native interface and live language switch.** The app uses SwiftUI with **Light**, **Dark**, and **System** appearances, optional frosted glass windows, and a menu bar quick panel. You can switch between **System**, **简体中文**, and **English** without a restart.
+- **Network activity and interface inspector.** View real-time traffic charts, per-app rates, latency telemetry, and daily or monthly usage summaries. The status bar shows the active physical network interface, such as `VOS_5G en8` or `Wi-Fi en0`. Click it to inspect IPv4 and IPv6 addresses, subnet mask, router, DNS servers, MAC address, and other active interfaces. **Privacy Mode** masks these values.
+- **Smart routing and diagnostics.** Switch between **Smart Routing**, **Global Proxy**, and **Direct Only** modes. After repeated HTTPS failures, Tizi compares direct and proxy paths and caches the temporary override for 30 minutes. It also includes connectivity checks, website route diagnosis, Cloudflare throughput tests, custom domain and service rules, and optional ad and tracker blocking. You can disable **Use Local DNS for Domestic Services** or **Allow Direct Probing** in **Settings** under **Advanced Settings**.
+- **Nine proxy protocols and native WireGuard.** Tizi supports VLESS with Reality and Vision, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS5, and HTTP. For WireGuard, Tizi imports and exports `.conf` files, parses `wireguard://` links, `wg://` links, and Clash YAML, and generates Curve25519 key pairs. It also creates QR codes compatible with the official WireGuard app and switches between WireGuard and other protocols without a core restart.
+- **System proxy and TUN mode.** Builds signed with an `Apple Development` certificate bundle `TiziProxyHelper`, an `SMAppService` XPC helper. A recovery journal restores macOS proxy settings after a disconnect, quit, or crash. TUN mode routes system traffic and terminal tools such as `curl`, `git`, `ssh`, `npm`, `brew`, and `docker` through a virtual interface. A parent-PID and lock-file watchdog stops the core when you disconnect or quit, with no second prompt.
+- **Subscriptions and privacy controls.** Schedule subscription updates, track traffic and expiration status, and run batch HTTPS latency tests. You can also export or restore configuration backups, turn on **Privacy Mode**, and enable **Global Shortcuts**. When enabled, `⌃⌥T` toggles the proxy and `⌃⌥M` switches routing modes.
 
-## Installation
+## Install Tizi
 
-### Option 1: Download DMG Installer (Recommended)
+You can install a prebuilt `.dmg` package from GitHub Releases or build `Tizi.app` from source.
 
-Download the latest `.dmg` package (e.g., `Tizi-1.0.0-arm64.dmg`) from [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases), open it, and drag `Tizi.app` into `Applications`.
+### Install from a release DMG
 
-> **macOS Gatekeeper Note**: For ad-hoc signed community releases, macOS may show a "damaged" or "unidentified developer" warning on first launch. Remove the quarantine attribute in Terminal before opening:
-> ```bash
-> xattr -dr com.apple.quarantine /Applications/Tizi.app
-> ```
+1. Download the latest `.dmg` file, such as `Tizi-1.0.1-arm64.dmg`, from [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases).
+2. Open the `.dmg` file and drag `Tizi.app` into the **Applications** folder (`/Applications`).
+3. If macOS blocks the ad-hoc signed app as damaged or unidentified, run this command in Terminal before you open Tizi:
 
-### Option 2: Build from Source
+	```bash
+	xattr -dr com.apple.quarantine /Applications/Tizi.app
+	```
 
-Requires **macOS 14.0+** and **Xcode 16+ / Swift 6.0**.
+### Build from source
 
-```bash
-# 1. Clone the repository
-git clone https://github.com/gongzhiyun/zy-tizi.git
-cd zy-tizi
+Requirements depend on the build target:
 
-# 2. Download the bundled sing-box binary and .srs rule sets into vendor/
-./scripts/fetch-vendor.sh
+- To run `swift test`, you need macOS 14.0 or later and Swift 6.0 from Xcode 16 or later.
+- To package `Tizi.app` with `./scripts/build-app.sh`, you need Xcode 26 or later because `xcrun actool` compiles `Sources/Tizi/AppIcon.icon`.
 
-# 3. Run unit tests
-swift test
+Follow these steps to build `Tizi.app` from source:
 
-# 4. Build the standalone build/Tizi.app bundle
-./scripts/build-app.sh
+1. Clone the repository and enter the project directory:
 
-# (Optional) Build and install to /Applications/Tizi.app
-./scripts/build-app.sh --install
+	```bash
+	git clone https://github.com/gongzhiyun/zy-tizi.git
+	cd zy-tizi
+	```
 
-# (Optional) Build release .dmg installer and .sha256 checksum
-./scripts/build-dmg.sh --reuse-app
-```
+2. Download `sing-box`, the `.srs` rule sets, and upstream license texts into `vendor/`:
 
----
+	```bash
+	./scripts/fetch-vendor.sh
+	```
 
-## System Proxy & TUN Authorization
+3. Run the unit test suite:
 
-- **System Proxy Helper**: On first use, allow Tizi to run in the background under macOS **System Settings → General → Login Items & Extensions**, then verify **System Proxy Helper** shows **Enabled** in Tizi **Settings → Advanced Settings**. Tizi will then configure and restore system proxy settings automatically on connect, disconnect, and quit.
-  - `scripts/build-app.sh` signs the app and helper with a local `Apple Development` identity when present, or falls back to ad-hoc signing (`--adhoc`) with interactive macOS authorization prompts.
-- **TUN Mode**: Enabling TUN prompts once for macOS administrator approval (Touch ID supported) on connect. Disconnecting or quitting tears down the TUN core automatically via a lock/parent-PID watchdog with no additional prompt.
+	```bash
+	swift test
+	```
 
----
+4. Build the standalone app bundle at `build/Tizi.app`:
 
-## Versioning & Releases
+	```bash
+	./scripts/build-app.sh
+	```
 
-This project follows [Semantic Versioning](https://semver.org/). The single source of truth for the release version is [`VERSION`](./VERSION), with release history tracked in [`CHANGELOG.md`](./CHANGELOG.md).
+5. Optional: install directly to `/Applications/Tizi.app`, or create a release `.dmg` and `.sha256` checksum:
 
-```bash
-# Test and build DMG + SHA-256 for the current VERSION
-./scripts/release.sh
+	```bash
+	./scripts/build-app.sh --install
+	./scripts/build-dmg.sh --reuse-app
+	```
 
-# Bump version, test, build DMG + SHA-256, and create an annotated git tag (e.g. v1.0.1)
-./scripts/release.sh 1.0.1 --tag
+## Authorize system proxy and TUN mode
 
-# Push commits and tags (GitHub Actions automatically builds & publishes the GitHub Release)
-git push origin main --tags
-```
+System proxy authorization depends on how the app bundle is signed:
 
----
+- **Ad-hoc builds.** GitHub Releases and `--adhoc` builds omit `TiziProxyHelper`, so **System Proxy Helper** does not appear in **Settings**. macOS prompts for authorization each time Tizi changes system proxy settings.
+- **Certificate-signed builds.** When your keychain has an `Apple Development` certificate, `./scripts/build-app.sh` bundles and signs `TiziProxyHelper`. First, open macOS **System Settings**, select **General**, open **Login Items & Extensions**, and allow Tizi in the background. Then open Tizi **Settings**, expand **Advanced Settings**, and confirm **System Proxy Helper** shows **Enabled**. Tizi then applies and restores system proxy settings without repeated prompts.
+- **TUN mode.** When you connect with TUN enabled, macOS prompts once for administrator approval with Touch ID or your password. When you disconnect or quit, the watchdog stops the elevated `sing-box` process and cleans up routes without another prompt.
 
-## Acknowledgements & Third-Party Components
+## Cut a release
 
-- [sing-box](https://github.com/SagerNet/sing-box) — Universal proxy platform core
-- [sing-geosite](https://github.com/SagerNet/sing-geosite) & [sing-geoip](https://github.com/SagerNet/sing-geoip) — Routing rule sets
+Tizi uses [Semantic Versioning](https://semver.org/). The release version lives in [`VERSION`](./VERSION), and release notes live in [`CHANGELOG.md`](./CHANGELOG.md).
 
-See [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) for upstream license details.
+`./scripts/release.sh` writes `VERSION` when you pass a version argument and creates an annotated tag when you pass `--tag`. It does not commit files. Commit `VERSION` and `CHANGELOG.md` before you tag so the tag points to the release commit. Run `./scripts/fetch-vendor.sh` first if `vendor/` is empty.
 
----
+1. Update [`VERSION`](./VERSION) and [`CHANGELOG.md`](./CHANGELOG.md), then commit the changes to `main`.
+2. Run the release script to test, package an ad-hoc `.dmg` and `.sha256` checksum, and tag `HEAD`:
+
+	```bash
+	./scripts/release.sh --tag
+	```
+
+	To test and package without a tag, run `./scripts/release.sh`. To sign the local `.dmg` with your `Apple Development` certificate instead of `--adhoc`, pass `--dev-sign`.
+
+3. Push `main` and the new tag so [`.github/workflows/release.yml`](./.github/workflows/release.yml) builds and publishes the GitHub Release:
+
+	```bash
+	git push origin main --tags
+	```
+
+## Third-party components
+
+Release distributions bundle these upstream projects:
+
+- [sing-box](https://github.com/SagerNet/sing-box) provides the proxy core binary (`Contents/Resources/bin/sing-box`).
+- [sing-geosite](https://github.com/SagerNet/sing-geosite) and [sing-geoip](https://github.com/SagerNet/sing-geoip) provide precompiled `.srs` routing rule sets (`Contents/Resources/rules/`).
+
+Read [Third-Party Notices](./THIRD_PARTY_NOTICES.md) for upstream license details.
 
 ## License
 
-This project is licensed under the **MIT + No Capture License (MITNC-1.1)** (source-available license) — see [`LICENSE`](./LICENSE) for full terms:
+Tizi source code uses the **MIT + No Capture License (MITNC-1.1)**, a source-available license. Read the full terms in [`LICENSE`](./LICENSE).
 
-- **Permitted**: Everyone other than Excluded Parties is granted standard MIT rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell the Work while retaining copyright and license notices.
-- **Excluded**: All rights (including text and data mining rights) are reserved against any AI lab or controlled group that trains general-purpose AI models on public works while imposing asymmetric research restrictions or VIP gating on the public (rights resume automatically after 30 consecutive days of publicly verifiable cure).
+- **Permitted uses.** Any person or entity that is not an Excluded Party may use, copy, modify, merge, publish, distribute, sublicense, and sell the Work free of charge. Copies must keep the copyright notice and full license text.
+- **Excluded parties.** All rights, including text and data mining rights, are reserved against Excluded Parties. Excluded Parties are AI labs or controlled groups that train general-purpose AI models on public works and impose asymmetric research restrictions or VIP gating. Prospective rights resume automatically after 30 consecutive days of publicly verifiable cure.

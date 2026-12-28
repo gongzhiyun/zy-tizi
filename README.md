@@ -1,8 +1,7 @@
 # Tizi
 
 <p align="center">
-  <strong>原生 macOS SwiftUI 独立代理客户端</strong><br>
-  追求 Apple 原生通透质感、极简交互与零外部依赖
+  <strong>基于 SwiftUI 与 <code>sing-box</code> 的独立 macOS 代理客户端</strong>
 </p>
 
 <p align="center">
@@ -16,104 +15,116 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="License MITNC-1.1"></a>
 </p>
 
----
+Tizi 是原生 macOS 代理客户端，不依赖外部客户端或额外运行环境。`Tizi.app` 内置 `sing-box` 核心与分流规则库，并将所有个人配置和运行数据保存在 `~/Library/Application Support/Tizi/`。
 
-## 特性亮点
+## 功能特性
 
-- **完全独立自包含**：`Tizi.app` 内置 `sing-box` 核心与 GeoSite / GeoIP / 广告拦截 `.srs` 规则库，开箱即用、不依赖任何外部客户端；所有个人配置与数据均独立存于 `~/Library/Application Support/Tizi/`。
-- **原生体验与双语界面**：纯 SwiftUI 构建，支持浅色 / 深色 / 跟随系统外观、动态毛玻璃效果、菜单栏快捷面板，以及 **跟随系统 / 简体中文 / English** 实时无缝切换（无需重启）。
-- **网络活动与网卡详情**：
-  - 实时流量曲线、应用级速率与累计流量统计；
-  - 状态栏直接识别并显示当前活跃物理网卡名称与接口（如 `VOS_5G en8`、`Wi-Fi en0`），点击弹窗查看 IPv4 / IPv6、子网掩码、默认网关、DNS、MAC 与其他活动网卡，并联动隐私模式打码。
-- **智能分流与网站诊断**：
-  - 支持「智能分流 / 全局代理 / 全部直连」三种模式；
-  - HTTPS 连接反复失败时自动对比直连与代理（临时选路保留 30 分钟），内置连通性检测、网站选路诊断与 Cloudflare 吞吐测速；
-  - 支持自定义直连/代理域名、服务例外规则与可选广告域名拦截（可在「设置 → 高级设置」按需关闭本地 DNS 识别与直连探测）。
-- **多协议与原生 WireGuard 支持**：
-  - 支持 VLESS（含 Reality / Vision）、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、WireGuard、SOCKS5、HTTP；
-  - WireGuard 原生支持 `.conf` 导入导出、`wireguard://` / `wg://` 链接、Clash YAML、Curve25519 密钥对生成、官方 App 兼容二维码，并可与其他协议节点零重启热切换。
-- **系统代理与 TUN 虚拟网卡**：
-  - 内置 `SMAppService` + XPC 系统代理辅助服务与崩溃恢复日志，连接、断开与退出时自动安全还原系统代理；
-  - 一键开启 TUN 虚拟网卡模式，直接接管终端（`curl` / `git` / `ssh` / `npm` / `brew` / `docker`）及全局流量，断开或退出时看门狗自动清理路由与进程且无需二次授权。
-- **订阅管理与隐私模式**：支持订阅自动更新、流量与到期提醒、批量 HTTPS 延迟测速、配置备份与恢复、隐私打码模式与全局快捷键。
+Tizi 在 macOS 14.0 及以上版本提供以下核心能力：
 
----
+- **独立应用包。** `Tizi.app` 内置 `sing-box` 核心与四份预编译 `.srs` 规则文件：`geosite-cn.srs`、`geosite-private.srs`、`geosite-category-ads-all.srs` 和 `geoip-cn.srs`。
+- **原生界面与实时语言切换。** 界面采用 SwiftUI 构建，支持**浅色**、**深色**和**跟随系统**外观、可选毛玻璃窗口以及菜单栏快捷面板。你可以在**跟随系统**、**简体中文**和**English**之间实时切换，无需重启应用。
+- **网络活动与网卡详情。** 查看实时流量曲线、应用级速率、延迟监测以及今日与本月流量统计。状态栏显示当前活跃物理网卡与接口名，例如 `VOS_5G en8` 或 `Wi-Fi en0`。点击状态栏可查看 IPv4 与 IPv6 地址、子网掩码、默认网关、DNS 服务器、MAC 地址以及其他活跃物理网卡，开启**隐私模式**时这些字段会自动打码。
+- **智能分流与网站诊断。** 在**智能分流**、**全局代理**和**全部直连**三种模式之间切换。HTTPS 连接反复失败时，Tizi 会自动对比直连与代理路径，并将临时选路覆盖缓存 30 分钟。应用还提供连通性检测、网站选路诊断、Cloudflare 吞吐测速、自定义域名与服务规则，以及可选的广告与追踪域名拦截。如需关闭本地 DNS 识别或直连探测，请在**设置**中展开**高级设置**，关闭**使用本地 DNS 识别国内服务**或**允许直连探测**。
+- **九种代理协议与原生 WireGuard。** 支持 VLESS（含 Reality 与 Vision）、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、WireGuard、SOCKS5 和 HTTP。对于 WireGuard，Tizi 支持导入与导出 `.conf` 文件、解析 `wireguard://` 链接、`wg://` 链接和 Clash YAML，并可生成 Curve25519 密钥对。它还能生成兼容官方 WireGuard 客户端的二维码，并在不重启核心的情况下与其他协议热切换。
+- **系统代理与 TUN 模式。** 使用 `Apple Development` 证书签名的构建内置 `TiziProxyHelper`（基于 `SMAppService` 与 XPC）。崩溃恢复日志会在断开、退出或异常崩溃后还原 macOS 系统代理设置。TUN 模式通过虚拟网卡接管系统流量与 `curl`、`git`、`ssh`、`npm`、`brew`、`docker` 等终端工具。断开连接或退出应用时，父进程 PID 与锁文件看门狗自动停止提权核心并清理路由，无需二次授权。
+- **订阅管理与隐私控制。** 支持定时更新订阅、展示流量与到期状态、批量 HTTPS 延迟测速，以及导出和恢复配置备份。你还可以开启**隐私模式**或**全局快捷键**。启用全局快捷键后，按 `⌃⌥T` 开关代理，按 `⌃⌥M` 切换分流模式。
 
-## 安装
+## 安装 Tizi
 
-### 方式一：下载安装包（推荐）
+你可以直接下载 GitHub Releases 发布的 `.dmg` 安装包，也可以从源码构建 `Tizi.app`。
 
-前往 [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases) 下载最新版本的 `.dmg` 安装包（例如 `Tizi-1.0.0-arm64.dmg`），打开后将 `Tizi.app` 拖入 `Applications` 文件夹即可。
+### 从发布版 DMG 安装
 
-> **macOS 首次打开提示说明**：如果下载的是社区 Ad-Hoc 签名版本，macOS 可能会提示“已损坏”或“无法验证开发者”。可在终端执行以下命令移除隔离属性后再打开：
-> ```bash
-> xattr -dr com.apple.quarantine /Applications/Tizi.app
-> ```
+1. 前往 [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases) 下载最新版本的 `.dmg` 安装包，例如 `Tizi-1.0.1-arm64.dmg`。
+2. 打开 `.dmg` 文件，将 `Tizi.app` 拖入**应用程序**（`/Applications`）文件夹。
+3. 如果 macOS 提示该 Ad-Hoc 签名应用"已损坏"或"无法验证开发者"，先在终端移除隔离属性，再重新打开 Tizi：
 
-### 方式二：从源码构建
+	```bash
+	xattr -dr com.apple.quarantine /Applications/Tizi.app
+	```
 
-需要 **macOS 14.0+** 与 **Xcode 16+ / Swift 6.0** 工具链。
+### 从源码构建
 
-```bash
-# 1. 克隆仓库
-git clone https://github.com/gongzhiyun/zy-tizi.git
-cd zy-tizi
+本地环境要求取决于你要执行的构建目标：
 
-# 2. 拉取内置 sing-box 核心与 .srs 规则文件到 vendor/
-./scripts/fetch-vendor.sh
+- 运行 `swift test` 需要 macOS 14.0 及以上版本，以及 Xcode 16 及以上版本提供的 Swift 6.0 工具链。
+- 运行 `./scripts/build-app.sh` 打包 `Tizi.app` 需要 Xcode 26 及以上版本，因为 `xcrun actool` 需要编译分层图标 `Sources/Tizi/AppIcon.icon`。
 
-# 3. 运行全部单元测试
-swift test
+按以下步骤从源码构建 `Tizi.app`：
 
-# 4. 构建独立自包含的 build/Tizi.app
-./scripts/build-app.sh
+1. 克隆仓库并进入项目根目录：
 
-# （可选）直接安装到 /Applications/Tizi.app
-./scripts/build-app.sh --install
+	```bash
+	git clone https://github.com/gongzhiyun/zy-tizi.git
+	cd zy-tizi
+	```
 
-# （可选）打包发布用 .dmg 安装包与 .sha256 校验文件
-./scripts/build-dmg.sh --reuse-app
-```
+2. 下载 `sing-box` 二进制文件、`.srs` 规则库与上游许可证文本到 `vendor/`：
 
----
+	```bash
+	./scripts/fetch-vendor.sh
+	```
 
-## 系统代理与 TUN 授权说明
+3. 运行单元测试：
 
-- **系统代理辅助服务**：首次使用系统代理时，请在 macOS「系统设置 → 通用 → 登录项与扩展」中允许 Tizi 在后台运行，然后在 Tizi「设置 → 高级设置」确认「系统代理辅助服务」显示为「已启用」。之后连接、断开和退出均会自动管理并还原系统代理。
-  - 构建脚本会优先使用本机 `Apple Development` 证书签名主程序与辅助服务；若无可用证书或指定 `--adhoc`，应用会自动退回到系统逐次授权方式。
-- **TUN 模式**：开启 TUN 连接时会弹出原生 macOS 管理员授权（支持触控 ID），断开或退出时由看门狗自动清理，无需再次授权。
+	```bash
+	swift test
+	```
 
----
+4. 构建独立应用包 `build/Tizi.app`：
 
-## 版本管理与发布流程
+	```bash
+	./scripts/build-app.sh
+	```
 
-项目采用语义化版本（[SemVer](https://semver.org/)），版本号统一由根目录 [`VERSION`](./VERSION) 文件维护，更新记录见 [`CHANGELOG.md`](./CHANGELOG.md)。
+5. 可选步骤：直接安装到 `/Applications/Tizi.app`，或打包发布用 `.dmg` 与 `.sha256` 校验文件：
 
-```bash
-# 使用当前 VERSION 构建并验证测试 + DMG 安装包 + SHA-256
-./scripts/release.sh
+	```bash
+	./scripts/build-app.sh --install
+	./scripts/build-dmg.sh --reuse-app
+	```
 
-# 更新版本号、构建 DMG 校验并自动创建 Annotated Tag（例如 v1.0.1）
-./scripts/release.sh 1.0.1 --tag
+## 系统代理与 TUN 授权
 
-# 推送代码与 Tag（触发 GitHub Actions 自动构建并发布 GitHub Release）
-git push origin main --tags
-```
+系统代理的授权行为取决于应用包的签名方式：
 
----
+- **Ad-Hoc 签名构建。** GitHub Releases 与 `--adhoc` 构建不包含 `TiziProxyHelper`，**设置**中不会显示**系统代理辅助服务**。每次 Tizi 更改系统代理时，macOS 会弹出交互授权窗口。
+- **证书签名构建。** 当本机钥匙串中存在 `Apple Development` 证书时，`./scripts/build-app.sh` 会自动打包并签名 `TiziProxyHelper`。首次使用前，打开 macOS **系统设置**，选择**通用**，打开**登录项与扩展**，并允许 Tizi 在后台运行。随后在 Tizi 中打开**设置**，展开**高级设置**，确认**系统代理辅助服务**显示为**已启用**。之后 Tizi 会自动设置并还原系统代理，无需反复弹窗授权。
+- **TUN 模式。** 开启 TUN 连接时，macOS 会弹出一次管理员授权，支持触控 ID 或管理员密码。断开连接或退出应用时，看门狗会自动停止提权后的 `sing-box` 进程并清理路由，无需再次授权。
 
-## 致谢与第三方组件
+## 发布新版本
 
-- [sing-box](https://github.com/SagerNet/sing-box)：高性能通用代理核心
-- [sing-geosite](https://github.com/SagerNet/sing-geosite) & [sing-geoip](https://github.com/SagerNet/sing-geoip)：分流规则库
+项目遵循[语义化版本](https://semver.org/)。版本号保存在 [`VERSION`](./VERSION)，变更记录保存在 [`CHANGELOG.md`](./CHANGELOG.md)。
 
-详情请参阅 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
+传入版本号参数时，`./scripts/release.sh` 会写入 `VERSION`；传入 `--tag` 时，脚本会在当前 `HEAD` 创建 Annotated Tag，但不会自动提交文件。打 Tag 前请先提交 `VERSION` 与 `CHANGELOG.md`，让 Tag 指向正式发布提交。如果尚未下载内置依赖，请先运行 `./scripts/fetch-vendor.sh`。
 
----
+1. 更新 [`VERSION`](./VERSION) 与 [`CHANGELOG.md`](./CHANGELOG.md)，并将修改提交到 `main`。
+2. 运行发布脚本，执行测试、打包 Ad-Hoc `.dmg` 与 `.sha256` 校验文件，并在当前 `HEAD` 创建 Tag：
+
+	```bash
+	./scripts/release.sh --tag
+	```
+
+	如果只想测试并打包而不创建 Tag，请运行 `./scripts/release.sh`。如需使用本机 `Apple Development` 证书签名本地 `.dmg`，请传入 `--dev-sign`。
+
+3. 推送 `main` 分支与新 Tag，触发 [`.github/workflows/release.yml`](./.github/workflows/release.yml) 自动构建并发布 GitHub Release：
+
+	```bash
+	git push origin main --tags
+	```
+
+## 第三方组件
+
+发布版安装包内置以下上游项目：
+
+- [sing-box](https://github.com/SagerNet/sing-box) 提供代理核心可执行文件（`Contents/Resources/bin/sing-box`）。
+- [sing-geosite](https://github.com/SagerNet/sing-geosite) 与 [sing-geoip](https://github.com/SagerNet/sing-geoip) 提供预编译 `.srs` 分流规则库（`Contents/Resources/rules/`）。
+
+上游许可证详情请参阅[第三方组件声明](./THIRD_PARTY_NOTICES.md)。
 
 ## 许可协议
 
-本项目源码采用 **MIT + No Capture License（MITNC-1.1）**（Source-Available 协议），完整条款见 [`LICENSE`](./LICENSE)：
+本项目源码采用 **MIT + No Capture License (MITNC-1.1)**（Source-Available 协议）。完整条款请参阅 [`LICENSE`](./LICENSE)。
 
-- **允许**：除被排除方外，任何个人或机构均可免费使用、复制、修改、分发、再授权及商用（需保留版权声明与完整协议条款）。
-- **排除**：不向利用公开作品训练通用 AI 模型且对公众实施不对称研究限制或 VIP 封锁的 AI 实验室及其关联方授予任何抓取、训练、评测或使用权利（公开可验证地停止相关行为满 30 天后自动恢复授权）。
+- **允许范围。** 除被排除方外，任何个人或机构均可免费使用、复制、修改、合并、发布、分发、再授权及销售本作品。所有副本必须保留版权声明与完整协议文本。
+- **排除范围。** 本协议向被排除方保留所有可保留权利，包括文本与数据挖掘权利。被排除方指利用公开作品训练通用 AI 模型，且对公众实施不对称研究限制或不对称 VIP 封锁的 AI 实验室或其控制集团。公开可验证地停止全部触发行为满 30 个连续日后，面向未来的授权自动恢复。
