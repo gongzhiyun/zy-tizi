@@ -89,21 +89,12 @@ if [[ -d "$VENDOR_RULES" ]]; then
   cp -f "$VENDOR_RULES"/*.srs "$RESOURCES_DIR/rules/"
 fi
 
-# Use the same 1024-point master as the sidebar and quick controls.
-ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
-mkdir -p "$ICONSET_DIR"
-for points in 16 32 128 256 512; do
-  for scale in 1 2; do
-    px=$((points * scale))
-    suffix=""
-    if [[ "$scale" == 2 ]]; then suffix="@2x"; fi
-    sips -z "$px" "$px" "$ROOT_DIR/Sources/Tizi/Tizi.png" \
-      --out "$ICONSET_DIR/icon_${points}x${points}${suffix}.png" >/dev/null
-  done
-done
-
-iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
-rm -rf "$ICONSET_DIR"
+# Compile the layered icon and the .icns used by older macOS versions and the DMG.
+xcrun actool "$ROOT_DIR/Sources/Tizi/AppIcon.icon" \
+  --platform macosx --target-device mac --minimum-deployment-target 14.0 \
+  --app-icon AppIcon --compile "$RESOURCES_DIR" \
+  --output-partial-info-plist "$BUILD_DIR/AppIcon.plist" \
+  --output-format human-readable-text --warnings --notices
 
 cat > "$CONTENTS/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -119,8 +110,6 @@ cat > "$CONTENTS/Info.plist" <<EOF
     </array>
     <key>CFBundleExecutable</key>
     <string>$APP_NAME</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -150,6 +139,7 @@ cat > "$CONTENTS/Info.plist" <<EOF
 </plist>
 EOF
 
+/usr/libexec/PlistBuddy -c "Merge '$BUILD_DIR/AppIcon.plist'" "$CONTENTS/Info.plist"
 plutil -lint "$CONTENTS/Info.plist"
 
 echo "==> Signing embedded executables and $APP_BUNDLE..."

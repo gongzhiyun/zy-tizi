@@ -22,7 +22,8 @@ let package = Package(
             name: "Tizi",
             dependencies: ["TiziCore"],
             path: "Sources/Tizi",
-            resources: [.copy("Tizi.png")]
+            exclude: ["AppIcon.icon/icon.json"],
+            resources: [.copy("AppIcon.icon/Assets/Tizi.svg")]
         ),
         .executableTarget(
             name: "TiziProxyHelper",

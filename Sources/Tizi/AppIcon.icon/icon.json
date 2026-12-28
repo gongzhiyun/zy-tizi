@@ -1,0 +1,40 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.979,0.991,1.000,1.000",
+          "extended-srgb:0.832,0.873,0.993,1.000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.202,0.230,0.315,1.000",
+          "extended-srgb:0.061,0.077,0.144,1.000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "Tizi",
+          "image-name": "Tizi.svg",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": { "automatic-gradient": "extended-srgb:1.000,1.000,1.000,1.000" }
+            }
+          ]
+        }
+      ],
+      "shadow": { "kind": "layer-color", "opacity": 0.54 },
+      "translucency": { "enabled": true, "value": 0.2 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

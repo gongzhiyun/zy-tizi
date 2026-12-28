@@ -30,15 +30,16 @@ extension Color {
 }
 
 struct TiziLogo: View {
-    private static let icon = NSImage(contentsOf: Bundle.module.url(forResource: "Tizi", withExtension: "png")!)!
+    private static let mark = NSImage(contentsOf: Bundle.module.url(forResource: "Tizi", withExtension: "svg")!)!
+    @Environment(\.colorScheme) private var scheme
     var size: CGFloat = 30
+
     var body: some View {
-        Image(nsImage: Self.icon)
+        Image(nsImage: Self.mark)
             .renderingMode(.original)
             .resizable()
-            .interpolation(.high)
-            .frame(width: size * 1.22, height: size * 1.22)
             .frame(width: size, height: size)
+            .brightness(scheme == .dark ? 0.12 : 0)
             .accessibilityHidden(true)
     }
 }

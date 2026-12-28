@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="800" height="800" viewBox="112 112 800 800">
+  <defs>
+    <linearGradient id="wing" x1="165" y1="228" x2="784" y2="396" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#19C5FE"/>
+      <stop offset=".48" stop-color="#007CFA"/>
+      <stop offset="1" stop-color="#224CE9"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="458" y1="212" x2="472" y2="422" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#AEF7FF" stop-opacity=".46"/>
+      <stop offset=".24" stop-color="#50C7FF" stop-opacity=".24"/>
+      <stop offset=".75" stop-color="#0973E6" stop-opacity="0"/>
+      <stop offset="1" stop-color="#06277E" stop-opacity=".34"/>
+    </linearGradient>
+    <linearGradient id="stem" x1="560" y1="462" x2="393" y2="859" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8AE9FF"/>
+      <stop offset=".27" stop-color="#1798FF"/>
+      <stop offset=".62" stop-color="#2159EF"/>
+      <stop offset="1" stop-color="#8B5AEB"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="356" y1="562" x2="519" y2="655" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C1FAFF" stop-opacity=".56"/>
+      <stop offset=".52" stop-color="#82E9FF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2A15A7" stop-opacity=".17"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="465" y1="399" x2="506" y2="544" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#131E79"/>
+      <stop offset=".5" stop-color="#0743BB"/>
+      <stop offset="1" stop-color="#127DE9"/>
+    </linearGradient>
+    <linearGradient id="gleam" x1="472" y1="228" x2="489" y2="339" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ACF1FF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#8EF3FF" stop-opacity=".11"/>
+    </linearGradient>
+    <path id="tail" d="M413 390L299 810Q286 858 334 858C376 858 428 853 464 841C493 831 511 813 521 777L630 398Z"/>
+    <path id="crossbar" d="M406 416H202C170 416 156 399 160 366C170 283 232 226 316 226H657C748 226 807 221 883 189Q902 181 893 202C832 345 779 416 649 416C627 416 620 433 611 465L595 521C624 419 509 400 406 416Z"/>
+  </defs>
+  <use xlink:href="#tail" fill="url(#stem)"/>
+  <use xlink:href="#tail" fill="url(#edge)"/>
+  <path fill="url(#fold)" d="M413 390L359 589C369 552 399 540 446 524L552 488C602 471 596 438 557 390Z"/>
+  <path fill="#DAFBFF" fill-opacity=".61" d="M359 589C369 552 399 540 446 524L552 488C602 471 596 438 557 390C600 438 603 474 553 492L448 529C400 545 370 554 359 589Z"/>
+  <use xlink:href="#crossbar" fill="url(#wing)"/>
+  <use xlink:href="#crossbar" fill="url(#sheen)"/>
+  <path fill="url(#gleam)" d="M160 366C170 283 232 226 316 226H657C748 226 807 221 883 189C734 289 585 296 429 314C293 330 202 361 178 408Q156 398 160 366Z"/>
+</svg>
