@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Tizi source code is licensed under the MIT Non-Commercial License (see [LICENSE](./LICENSE)).
+Tizi source code is licensed under the MIT + No Capture License (MITNC-1.1) (see [LICENSE](./LICENSE)).
 
 Release distributions bundle the following third-party open-source components, which remain governed by their respective upstream licenses:
 

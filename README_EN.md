@@ -13,7 +13,7 @@
   <a href="https://github.com/gongzhiyun/zy-tizi/releases"><img src="https://img.shields.io/github/v/release/gongzhiyun/zy-tizi?label=Release" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-14.0%2B-blue" alt="macOS 14.0+">
   <img src="https://img.shields.io/badge/Swift-6.0-orange" alt="Swift 6.0">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT--NC-purple" alt="License MIT-NC"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="License MITNC-1.1"></a>
 </p>
 
 ---
@@ -113,7 +113,7 @@ See [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) for upstream license de
 
 ## License
 
-This project is licensed under the **MIT Non-Commercial License (MIT-NC)** — see [`LICENSE`](./LICENSE) for full terms:
+This project is licensed under the **MIT + No Capture License (MITNC-1.1)** (source-available license) — see [`LICENSE`](./LICENSE) for full terms:
 
-- **Permitted**: Free to use, study, modify, distribute, and contribute for **non-commercial purposes** with attribution.
-- **Restricted**: Any **commercial use** (including selling, paid distribution, bundling into commercial products, or operating a monetized service) is prohibited without prior written permission from the copyright holder.
+- **Permitted**: Everyone other than Excluded Parties is granted standard MIT rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell the Work while retaining copyright and license notices.
+- **Excluded**: All rights (including text and data mining rights) are reserved against any AI lab or controlled group that trains general-purpose AI models on public works while imposing asymmetric research restrictions or VIP gating on the public (rights resume automatically after 30 consecutive days of publicly verifiable cure).

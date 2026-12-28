@@ -27,4 +27,4 @@ swift test
 - Wrap all user-facing strings in `L10n.tr(...)` and add matching English entries in `Sources/TiziCore/Localization/L10n.swift`.
 - Run `swift test` before opening a Pull Request.
 - Never commit personal proxy configs, subscription URLs, keys, or binaries inside `vendor/` / `build/`.
-- All contributions are licensed under the repository's [MIT-NC License](./LICENSE).
+- All contributions are licensed under the repository's [MIT + No Capture License (MITNC-1.1)](./LICENSE).

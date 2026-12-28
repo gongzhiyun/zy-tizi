@@ -13,7 +13,7 @@
   <a href="https://github.com/gongzhiyun/zy-tizi/releases"><img src="https://img.shields.io/github/v/release/gongzhiyun/zy-tizi?label=Release" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-14.0%2B-blue" alt="macOS 14.0+">
   <img src="https://img.shields.io/badge/Swift-6.0-orange" alt="Swift 6.0">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT--NC-purple" alt="License MIT-NC"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="License MITNC-1.1"></a>
 </p>
 
 ---
@@ -111,9 +111,9 @@ git push origin main --tags
 
 ---
 
-## 开源协议
+## 许可协议
 
-本项目源码采用 **MIT Non-Commercial License（MIT-NC）** 开源，完整条款见 [`LICENSE`](./LICENSE)：
+本项目源码采用 **MIT + No Capture License（MITNC-1.1）**（Source-Available 协议），完整条款见 [`LICENSE`](./LICENSE)：
 
-- **允许**：免费用于个人使用、学习研究、修改、分发与非商业开源贡献（需保留版权及许可声明）。
-- **限制**：未经版权持有人书面许可，**禁止任何形式的商业用途**（包括但不限于售卖、收费分发、捆绑至商业产品或用于商业盈利服务）。
+- **允许**：除被排除方外，任何个人或机构均可免费使用、复制、修改、分发、再授权及商用（需保留版权声明与完整协议条款）。
+- **排除**：不向利用公开作品训练通用 AI 模型且对公众实施不对称研究限制或 VIP 封锁的 AI 实验室及其关联方授予任何抓取、训练、评测或使用权利（公开可验证地停止相关行为满 30 天后自动恢复授权）。
