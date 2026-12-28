@@ -35,7 +35,7 @@ Tizi 在 macOS 14.0 及以上版本提供以下核心能力：
 
 ### 从发布版 DMG 安装
 
-1. 前往 [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases) 下载最新版本的 `.dmg` 安装包，例如 `Tizi-1.0.1-arm64.dmg`。
+1. 前往 [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases) 下载最新版本的 `.dmg` 安装包，例如 `Tizi-1.0.2-arm64.dmg`。
 2. 打开 `.dmg` 文件，将 `Tizi.app` 拖入**应用程序**（`/Applications`）文件夹。
 3. 如果 macOS 提示该 Ad-Hoc 签名应用"已损坏"或"无法验证开发者"，先在终端移除隔离属性，再重新打开 Tizi：
 

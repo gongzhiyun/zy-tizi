@@ -35,7 +35,7 @@ You can install a prebuilt `.dmg` package from GitHub Releases or build `Tizi.ap
 
 ### Install from a release DMG
 
-1. Download the latest `.dmg` file, such as `Tizi-1.0.1-arm64.dmg`, from [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases).
+1. Download the latest `.dmg` file, such as `Tizi-1.0.2-arm64.dmg`, from [GitHub Releases](https://github.com/gongzhiyun/zy-tizi/releases).
 2. Open the `.dmg` file and drag `Tizi.app` into the **Applications** folder (`/Applications`).
 3. If macOS blocks the ad-hoc signed app as damaged or unidentified, run this command in Terminal before you open Tizi:
 

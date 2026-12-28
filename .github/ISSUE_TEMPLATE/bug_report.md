@@ -7,7 +7,7 @@ labels: bug
 
 ## Environment / 环境信息
 
-- **Tizi version / 版本**: (for example, `1.0.1`)
+- **Tizi version / 版本**: (for example, `1.0.2`)
 - **macOS version / 系统版本**: (for example, `macOS 15.2`, Apple Silicon or Intel)
 - **Mode / 模式**: System Proxy or TUN
 
