@@ -271,18 +271,19 @@ struct MainWindowView: View {
         } else {
             let canToggle = !status.isConnecting && (appState.selectedNode != nil || status.isConnected)
             let connectBtn = Button { appState.toggleConnection() } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     if status.isConnecting {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.mini)
                     } else if status.isConnected {
                         StatusDot(status: appState.connectionIndicator, isTunActive: appState.isTunActive, size: 7.5)
                     } else {
                         Image(systemName: "power")
-                            .fontWeight(.semibold)
+                            .font(.system(size: 12, weight: .semibold))
                     }
                     Text(status.isConnecting ? status.label : (status.isConnected ? L10n.tr("断开连接") : L10n.tr("连接代理")))
-                        .fontWeight(.medium)
+                        .font(.system(size: 12.5, weight: .medium))
                 }
+                .padding(.horizontal, 2)
             }
             .disabled(!canToggle)
             .help(status.isConnected ? L10n.tr("点击断开代理连接  ⇧⌘P") : L10n.tr("连接代理  ⇧⌘P"))

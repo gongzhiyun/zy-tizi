@@ -34,6 +34,7 @@ struct ProxySwitches: View {
 struct OverviewView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var showNodePicker = false
     @State private var showNetworkDetails = false
 
@@ -155,35 +156,47 @@ struct OverviewView: View {
     private var toolbarSystemProxyToggle: some View {
         let on = appState.isSystemProxyEnabled
         let disabled = appState.connectionStatus.isConnecting || !appState.connectionStatus.isConnected || appState.isTunActive
-        return Toggle(isOn: Binding(
-            get: { appState.isSystemProxyEnabled },
-            set: { appState.setSystemProxy(enabled: $0) }
-        )) {
-            Label(L10n.tr("系统代理"), systemImage: on ? "network" : "network")
-                .labelStyle(.titleAndIcon)
-                .font(.callout)
+        let active = on && controlActiveState != .inactive
+        return Button {
+            appState.setSystemProxy(enabled: !on)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "network")
+                    .font(.system(size: 12.5, weight: on ? .semibold : .regular))
+                    .foregroundStyle(active ? Color.tiziConnected : .secondary)
+                Text(L10n.tr("系统代理"))
+                    .font(.system(size: 12.5, weight: on ? .medium : .regular))
+                    .foregroundStyle(active ? .primary : .secondary)
+            }
+            .padding(.horizontal, 2)
         }
-        .toggleStyle(.button)
-        .tint(on ? .tiziConnected : nil)
         .disabled(disabled)
         .accessibilityLabel(L10n.tr("系统代理"))
+        .accessibilityValue(on ? L10n.tr("已开启", "On") : L10n.tr("已关闭", "Off"))
+        .accessibilityAddTraits(on ? .isSelected : [])
         .help(L10n.tr("连接后可切换系统代理，TUN 接管时不可用"))
     }
 
     private var toolbarTunToggle: some View {
         let on = appState.settings.tunEnabled
-        return Toggle(isOn: Binding(
-            get: { appState.settings.tunEnabled },
-            set: { appState.setTunEnabled($0) }
-        )) {
-            Label("TUN", systemImage: "shield.lefthalf.filled")
-                .labelStyle(.titleAndIcon)
-                .font(.callout)
+        let active = on && controlActiveState != .inactive
+        return Button {
+            appState.setTunEnabled(!on)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: on ? "shield.lefthalf.filled" : "shield")
+                    .font(.system(size: 12.5, weight: on ? .semibold : .regular))
+                    .foregroundStyle(active ? Color.tiziTun : .secondary)
+                Text("TUN")
+                    .font(.system(size: 12.5, weight: on ? .medium : .regular))
+                    .foregroundStyle(active ? .primary : .secondary)
+            }
+            .padding(.horizontal, 2)
         }
-        .toggleStyle(.button)
-        .tint(on ? .tiziTun : nil)
         .disabled(appState.connectionStatus.isConnecting)
         .accessibilityLabel(L10n.tr("TUN 虚拟网卡"))
+        .accessibilityValue(on ? L10n.tr("已开启", "On") : L10n.tr("已关闭", "Off"))
+        .accessibilityAddTraits(on ? .isSelected : [])
         .help(L10n.tr("使用虚拟网卡接管流量，下一次连接时生效"))
     }
 
@@ -192,16 +205,17 @@ struct OverviewView: View {
         let status = appState.connectionStatus
         let canToggle = !status.isConnecting && (appState.selectedNode != nil || status.isConnected)
         let btn = Button { appState.toggleConnection() } label: {
-            HStack(spacing: 5.5) {
+            HStack(spacing: 5) {
                 if status.isConnecting {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: "power")
-                        .fontWeight(.semibold)
+                        .font(.system(size: 12, weight: .semibold))
                 }
                 Text(status.isConnecting ? status.label : (status.isConnected ? L10n.tr("断开连接") : L10n.tr("连接代理")))
-                    .fontWeight(.medium)
+                    .font(.system(size: 12.5, weight: .medium))
             }
+            .padding(.horizontal, 2)
         }
         .disabled(!canToggle)
         .accessibilityLabel(status.isConnected ? L10n.tr("断开代理连接") : L10n.tr("连接代理"))
@@ -227,10 +241,11 @@ struct OverviewView: View {
         Button {
             appState.setAppearance(scheme == .dark ? .light : .dark)
         } label: {
-            Image(systemName: scheme == .dark ? "sun.max.fill" : "moon.fill")
-                .foregroundStyle(.primary)
+            Label(
+                L10n.tr("切换外观"),
+                systemImage: scheme == .dark ? "sun.max" : "moon"
+            )
         }
-        .accessibilityLabel(L10n.tr("切换外观"))
         .help(L10n.tr("切换浅色与深色外观"))
     }
 

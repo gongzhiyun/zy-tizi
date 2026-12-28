@@ -35,7 +35,6 @@ struct SubscriptionsView: View {
                             SubscriptionCard(
                                 subscription: sub,
                                 isUpdating: appState.updatingSubIds.contains(sub.id),
-                                hideServerAddress: appState.settings.hideServerAddress,
                                 onOpenNodes: {
                                     appState.nodesSelectedGroupId = sub.id
                                     appState.selectedTabRaw = SidebarTab.nodes.rawValue
@@ -248,24 +247,21 @@ private struct SubscriptionEditorSheet: View {
 private struct SubscriptionCard: View {
     let subscription: SubscriptionItem
     let isUpdating: Bool
-    let hideServerAddress: Bool
     let onOpenNodes: () -> Void
     let onUpdate: () -> Void
     let onEdit: () -> Void
     let onCopyURL: () -> Void
     let onDelete: () -> Void
 
-    private var maskedHost: String {
-        if hideServerAddress {
-            return L10n.tr("已隐藏订阅地址")
+    private var updateDeltaText: String? {
+        guard subscription.lastUpdateError == nil,
+              let added = subscription.addedCount,
+              let removed = subscription.removedCount else {
+            return nil
         }
-        if let url = URL(string: subscription.url), let host = url.host {
-            let scheme = url.scheme ?? "https"
-            let path = url.path.isEmpty || url.path == "/" ? "" : url.path
-            let suffix = url.query == nil ? "" : "?…"
-            return "\(scheme)://\(host)\(path)\(suffix)"
-        }
-        return subscription.url
+        return added == 0 && removed == 0
+            ? L10n.tr("节点无变化")
+            : L10n.tr("新增 \(added) · 移除 \(removed)", "Added \(added) · Removed \(removed)")
     }
 
     var body: some View {
@@ -277,7 +273,7 @@ private struct SubscriptionCard: View {
                     size: 38
                 )
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .center, spacing: 8) {
                         Text(subscription.name)
                             .font(.system(size: 15, weight: .semibold))
@@ -304,37 +300,28 @@ private struct SubscriptionCard: View {
                         .help(L10n.tr("在节点列表中筛选此订阅的节点"))
                     }
 
-                    HStack(spacing: 7) {
-                        Text(maskedHost)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .layoutPriority(1)
-                        Text("·")
+                    HStack(spacing: 6) {
                         if let updated = subscription.lastUpdated {
                             let time = updated.formatted(date: .abbreviated, time: .shortened)
                             Text(L10n.tr("更新于 \(time)", "Updated \(time)"))
-                                .fixedSize()
                         } else {
                             Text(L10n.tr("尚未更新"))
-                                .fixedSize()
+                        }
+
+                        if let delta = updateDeltaText {
+                            Text("·")
+                            Text(delta)
                         }
                     }
-                    .font(.caption)
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
                     if let error = subscription.lastUpdateError {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .lineLimit(2)
                             .font(.caption)
                             .foregroundStyle(.orange)
-                    } else if let added = subscription.addedCount, let removed = subscription.removedCount {
-                        Text(
-                            added == 0 && removed == 0
-                                ? L10n.tr("节点无变化")
-                                : L10n.tr("新增 \(added) · 移除 \(removed)", "Added \(added) · Removed \(removed)")
-                        )
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
                     }
                 }
 

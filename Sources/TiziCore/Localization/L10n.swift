@@ -593,7 +593,6 @@ public enum L10n {
         "User-Agent（可选）": "User-Agent (optional)",
         "留空使用默认 User-Agent": "Leave blank for default User-Agent",
         "保存并更新": "Save & Update",
-        "已隐藏订阅地址": "Hidden Subscription URL",
         "在节点列表中筛选此订阅的节点": "Filter nodes belonging to this subscription",
         "尚未更新": "Never updated",
         "节点无变化": "No node changes",
