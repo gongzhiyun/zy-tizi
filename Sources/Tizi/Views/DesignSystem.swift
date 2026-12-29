@@ -988,7 +988,7 @@ struct LatencyPill: View {
 
 // MARK: - Instrument-Grade Activity Monitor Traffic Sparkline
 
-struct TrafficSparklineView: View {
+struct TrafficSparklineView: View, Equatable {
     let samples: [TrafficSample]
     var height: CGFloat?
     var inspectedIndex: Int? = nil

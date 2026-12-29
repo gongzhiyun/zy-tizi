@@ -159,7 +159,7 @@ private struct MenuBarHost: View {
     let appDelegate: TiziAppDelegate
 
     var body: some View {
-        MenuBarPopoverView()
+        MenuBarPopoverView(isVisible: appState.menuVisible)
             .environment(\.locale, appState.settings.language.locale)
             .environment(\.tiziFrostedGlass, appState.settings.frostedGlassEnabled)
             .background {

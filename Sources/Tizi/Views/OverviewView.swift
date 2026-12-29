@@ -140,7 +140,7 @@ struct OverviewView: View {
             Text(appState.connectionLabel)
                 .fontWeight(.medium)
                 .foregroundStyle(appState.connectionStatus.isConnected ? .primary : .secondary)
-            if let since = appState.connectedSince, appState.connectionStatus.isConnected {
+            if appState.mainWindowVisible, let since = appState.connectedSince {
                 TimelineView(.periodic(from: .now, by: 1)) { time in
                     Text(Formatters.duration(time.date.timeIntervalSince(since)))
                         .monospacedDigit()
@@ -553,10 +553,9 @@ private struct ActivityPanel: View {
     @State private var frozen: (traffic: [TrafficSample], apps: [ActivitySnapshot])?
     @State private var hover: CGFloat?
     @State private var selected: CGFloat?
-    @State private var proxyOnly = false
 
     private var samples: [TrafficSample] {
-        let history = frozen?.traffic ?? appState.trafficHistory
+        let history = frozen?.traffic ?? (appState.mainWindowVisible ? appState.trafficHistory : [])
         guard let end = history.last?.timestamp else { return [] }
         let start = end.addingTimeInterval(-Double(duration))
         let first = history.lastIndex(where: { $0.timestamp < start }).map { $0 + 1 } ?? 0
@@ -571,37 +570,37 @@ private struct ActivityPanel: View {
         return data.lastIndex { $0.timestamp <= target.addingTimeInterval(0.5) }
     }
 
+    private func inspectedApps(at sample: TrafficSample?) -> [ActivitySnapshot]? {
+        guard frozen != nil || sample != nil else { return nil }
+        let history = frozen?.apps ?? appState.applicationHistory
+        let frame = sample.map { point in
+            history.lastIndex { $0.timestamp <= point.timestamp.addingTimeInterval(0.5) }
+        } ?? history.indices.last
+        return frame.map { Array(history[...$0].suffix(22)) } ?? []
+    }
+
     var body: some View {
         let data = samples
         let cursor = index(in: data)
         let inspected = cursor.map { data[$0] }
-        let history = frozen?.apps ?? appState.applicationHistory
-        let frame = inspected.map { sample in
-            history.lastIndex { $0.timestamp <= sample.timestamp.addingTimeInterval(0.5) }
-        } ?? history.indices.last
-        let recent: ArraySlice<ActivitySnapshot> = frame.map { history[...$0].suffix(22) } ?? []
+        let recent = inspectedApps(at: inspected)
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: compact ? 12 : 32) {
                 let reading = inspected ?? data.last
                 metric(L10n.tr("下载"), value: Formatters.speed(reading?.downBytesPerSec ?? 0), icon: "arrow.down", color: .tiziDownload)
                 metric(L10n.tr("上传"), value: Formatters.speed(reading?.upBytesPerSec ?? 0), icon: "arrow.up", color: .tiziUpload)
                 Button { appState.showConnections() } label: {
-                    let count = recent.last?.apps.values.reduce(0) { $0 + $1.count } ?? 0
+                    let count = recent.map { $0.last?.apps.values.reduce(0) { $0 + $1.count } ?? 0 }
+                        ?? appState.activeConnectionCount
                     metric(L10n.tr("活跃连接"), value: String(count), icon: "chevron.right", color: .secondary)
                 }
                 .buttonStyle(.plain)
                 .help(L10n.tr("查看当前连接"))
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    Picker(L10n.tr("图表范围"), selection: $duration) {
-                        Text(L10n.tr("1 分钟")).tag(60)
-                        Text(L10n.tr("5 分钟")).tag(300)
-                        Text(L10n.tr("1 小时")).tag(3600)
-                    }
-                    .labelsHidden().pickerStyle(.segmented)
-                    .controlSize(compact ? .small : .regular)
-                    .fixedSize()
-                    .onChange(of: duration) { selected = nil }
+                    ChartRangePicker(duration: $duration)
+                        .controlSize(compact ? .small : .regular)
+                        .onChange(of: duration) { selected = nil }
 
                     if !data.isEmpty || frozen != nil {
                         Button {
@@ -633,7 +632,7 @@ private struct ActivityPanel: View {
         }
 
         HStack(alignment: .top, spacing: spacing) {
-            applications(recent, time: inspected?.timestamp ?? frozen?.traffic.last?.timestamp)
+            ApplicationRates(compact: compact, inspected: recent, time: inspected?.timestamp ?? frozen?.traffic.last?.timestamp)
             VStack(spacing: spacing) {
                 ActivityLatencyCard(compact: compact)
                 ActivityUsageCard(compact: compact)
@@ -664,6 +663,7 @@ private struct ActivityPanel: View {
         return Grid(horizontalSpacing: 10, verticalSpacing: 6) {
             GridRow {
                 TrafficSparklineView(samples: data, duration: Double(duration), showsCursor: false)
+                    .equatable()
                     .frame(minHeight: compact ? 96 : 64, maxHeight: 240)
                     .overlay {
                         TrafficCursorOverlay(
@@ -754,7 +754,31 @@ private struct ActivityPanel: View {
         .foregroundStyle(.secondary)
     }
 
-    private func applications(_ history: ArraySlice<ActivitySnapshot>, time: Date?) -> some View {
+}
+
+private struct ChartRangePicker: View {
+    @Binding var duration: Int
+
+    var body: some View {
+        Picker(L10n.tr("图表范围"), selection: $duration) {
+            Text(L10n.tr("1 分钟")).tag(60)
+            Text(L10n.tr("5 分钟")).tag(300)
+            Text(L10n.tr("1 小时")).tag(3600)
+        }
+        .labelsHidden().pickerStyle(.segmented).fixedSize()
+    }
+}
+
+private struct ApplicationRates: View {
+    @Environment(AppState.self) private var appState
+    let compact: Bool
+    let inspected: [ActivitySnapshot]?
+    let time: Date?
+    @State private var proxyOnly = false
+
+    var body: some View {
+        // Keep the row closures from retaining the entire hour of history between polls.
+        let history = inspected ?? (appState.mainWindowVisible ? Array(appState.applicationHistory.suffix(22)) : [])
         let rate: KeyPath<ApplicationTraffic, Int64> = proxyOnly ? \.proxyRate : \.rate
         let count: KeyPath<ApplicationTraffic, Int> = proxyOnly ? \.proxyCount : \.count
         let apps = (history.last?.apps ?? [:]).values.filter { $0[keyPath: count] > 0 }.sorted { a, b in
@@ -769,11 +793,7 @@ private struct ActivityPanel: View {
                     Text(L10n.tr("应用速率")).font(.headline)
                 }
                 Spacer()
-                Picker(L10n.tr("应用范围"), selection: $proxyOnly) {
-                    Text(L10n.tr("全部")).tag(false)
-                    Text(L10n.tr("仅代理")).tag(true)
-                }
-                .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+                ApplicationScopePicker(proxyOnly: $proxyOnly)
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 12)
@@ -837,6 +857,18 @@ private struct ActivityPanel: View {
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .tiziInsetGroup(cornerRadius: 16)
+    }
+}
+
+private struct ApplicationScopePicker: View {
+    @Binding var proxyOnly: Bool
+
+    var body: some View {
+        Picker(L10n.tr("应用范围"), selection: $proxyOnly) {
+            Text(L10n.tr("全部")).tag(false)
+            Text(L10n.tr("仅代理")).tag(true)
+        }
+        .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
     }
 }
 
@@ -963,7 +995,7 @@ private struct ActivityUsageCard: View {
     @State private var monthly = false
 
     var body: some View {
-        let record = monthly ? appState.monthTraffic : appState.todayTraffic
+        let record = appState.mainWindowVisible ? (monthly ? appState.monthTraffic : appState.todayTraffic) : DailyTrafficRecord()
         let observed = record.observedProxy != nil
         let first = record.observedProxy ?? record.downBytes
         let second = record.observedDirect ?? record.upBytes
@@ -975,11 +1007,7 @@ private struct ActivityUsageCard: View {
             HStack(alignment: .center) {
                 Text(L10n.tr("累计流量")).font(.headline)
                 Spacer()
-                Picker(L10n.tr("统计周期"), selection: $monthly) {
-                    Text(L10n.tr("今日")).tag(false)
-                    Text(L10n.tr("本月")).tag(true)
-                }
-                .labelsHidden().pickerStyle(.segmented).fixedSize().controlSize(.small)
+                TrafficPeriodPicker(monthly: $monthly)
             }
 
             Spacer(minLength: 8)
@@ -1035,6 +1063,18 @@ private struct ActivityUsageCard: View {
         .padding(.vertical, 16)
         .frame(minHeight: 150, maxHeight: .infinity, alignment: .top)
         .tiziInsetGroup(cornerRadius: 16)
+    }
+}
+
+private struct TrafficPeriodPicker: View {
+    @Binding var monthly: Bool
+
+    var body: some View {
+        Picker(L10n.tr("统计周期"), selection: $monthly) {
+            Text(L10n.tr("今日")).tag(false)
+            Text(L10n.tr("本月")).tag(true)
+        }
+        .labelsHidden().pickerStyle(.segmented).fixedSize().controlSize(.small)
     }
 }
 
@@ -1101,15 +1141,16 @@ struct SpeedSummary: View {
     @Environment(AppState.self) private var appState
     @State private var showTraffic = false
     var inMenu = false
+    var isVisible: Bool
 
     var body: some View {
-        let down = Formatters.speed(appState.currentDownSpeed)
-        let up = Formatters.speed(appState.currentUpSpeed)
+        let down = Formatters.speed(isVisible ? appState.currentDownSpeed : 0)
+        let up = Formatters.speed(isVisible ? appState.currentUpSpeed : 0)
         Button { showTraffic.toggle() } label: {
             HStack(spacing: 8) {
                 if appState.connectionStatus.isConnected {
                     rate(down, symbol: "arrow.down", color: .tiziDownload)
-                    if appState.trafficHistory.count > 1 {
+                    if isVisible && appState.trafficHistory.count > 1 {
                         TrafficSparklineView(samples: Array(appState.trafficHistory.suffix(60)), height: inMenu ? 24 : 30, compact: true)
                             .frame(width: inMenu ? 64 : 88)
                     }

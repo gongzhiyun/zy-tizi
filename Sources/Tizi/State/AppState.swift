@@ -220,7 +220,7 @@ public final class AppState {
     public var testProgress = 0
     public var testTotal = 0
     public var testProgressLabel: String { "\(testProgress)/\(testTotal)" }
-    @ObservationIgnored var mainWindowVisible = false {
+    var mainWindowVisible = false {
         didSet {
             if oldValue != mainWindowVisible {
                 restartConnectionPolling()
@@ -290,7 +290,7 @@ public final class AppState {
     private var trafficTask: Task<Void, Never>?
     private var connectionsTask: Task<Void, Never>?
     private var autoSelectTask: Task<Void, Never>?
-    @ObservationIgnored var menuVisible = false {
+    var menuVisible = false {
         didSet { if oldValue != menuVisible { schedulePanelRefresh() } }
     }
     @ObservationIgnored private var panelRefreshTask: Task<Void, Never>?

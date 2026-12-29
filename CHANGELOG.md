@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.4] - 2026-12-29
+
+### Fixed
+
+- Reduced background CPU usage by pausing chart and timer updates when the main window or menu bar panel is hidden. Traffic recording and the optional menu bar speed display continue to work.
+- Reduced redraws in **Network Activity** by updating per-app rates separately from the main chart. Connection polling also spends less time parsing timestamps.
+
 ## [1.0.3] - 2026-12-29
 
 ### Fixed

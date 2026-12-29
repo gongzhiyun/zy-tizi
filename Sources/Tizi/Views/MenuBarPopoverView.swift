@@ -9,12 +9,13 @@ struct MenuBarPopoverView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var showsToastOverlay = true
+    var isVisible = true
     @State private var showNodeDetails = false
 
     var body: some View {
         VStack(spacing: 12) {
             headerSection
-            SpeedSummary(inMenu: true)
+            SpeedSummary(inMenu: true, isVisible: isVisible)
                 .tiziInsetGroup(cornerRadius: 12)
             routingSection
             noticesSection
@@ -48,7 +49,7 @@ struct MenuBarPopoverView: View {
                     if appState.isTunActive && appState.connectionStatus.isConnected { TunBadge() }
                 }
                 Group {
-                    if let since = appState.connectedSince, appState.connectionStatus.isConnected {
+                    if isVisible, let since = appState.connectedSince {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             Text(Formatters.duration(context.date.timeIntervalSince(since)))
                                 .monospacedDigit()

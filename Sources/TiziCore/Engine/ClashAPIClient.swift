@@ -7,20 +7,8 @@ public final class ClashAPIClient: Sendable {
     private let measurementSession: URLSession
     private let streamSession: URLSession
 
-    private static let dateLock = NSLock()
-    private nonisolated(unsafe) static let isoFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-    private nonisolated(unsafe) static let isoStandard = ISO8601DateFormatter()
-
-    private static func parseISO8601(_ string: String) -> Date? {
-        guard !string.isEmpty else { return nil }
-        return dateLock.withLock {
-            isoFractional.date(from: string) ?? isoStandard.date(from: string)
-        }
-    }
+    private static let isoFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoStandard = Date.ISO8601FormatStyle()
 
     public init(port: Int, secret: String) {
         self.baseURL = URL(string: "http://127.0.0.1:\(port)")!
@@ -203,8 +191,9 @@ public final class ClashAPIClient: Sendable {
                 let network = (meta["network"] as? String)?.uppercased() ?? "TCP"
                 let upload = (item["upload"] as? NSNumber)?.int64Value ?? 0
                 let download = (item["download"] as? NSNumber)?.int64Value ?? 0
-                let startStr = item["start"] as? String ?? ""
-                let startDate = Self.parseISO8601(startStr)
+                let startDate = (item["start"] as? String).flatMap { start in
+                    (try? Self.isoFractional.parse(start)) ?? (try? Self.isoStandard.parse(start))
+                }
                 let chains = item["chains"] as? [String] ?? []
                 let rule = (item["rule"] as? String)?.nonEmpty ?? ""
 
