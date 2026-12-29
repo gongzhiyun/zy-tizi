@@ -4,6 +4,32 @@ import XCTest
 @testable import TiziCore
 
 final class TiziCoreTests: XCTestCase {
+    private func assertSingBoxCheckPasses(
+        _ data: Data,
+        singBoxPath: String,
+        prefix: String = "tizi-test",
+        context: String = "sing-box check failed",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let tmpConfig = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString).json")
+        try data.write(to: tmpConfig)
+        defer { try? FileManager.default.removeItem(at: tmpConfig) }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: singBoxPath)
+        proc.arguments = ["check", "-c", tmpConfig.path]
+        let errPipe = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = errPipe
+        try proc.run()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+
+        let errOutput = String(data: errData, encoding: .utf8) ?? ""
+        XCTAssertEqual(proc.terminationStatus, 0, "\(context): \(errOutput)", file: file, line: line)
+    }
+
     func testParseVLESSRealityAndRoundTrip() {
         let uri = "vless://11111111-1111-1111-1111-111111111111@jp.example.com:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=1234abcd&type=tcp#%E6%97%A5%E6%9C%AC%20Reality"
         let node = ShareLinkParser.parseURI(uri)
@@ -198,20 +224,7 @@ final class TiziCoreTests: XCTestCase {
             )
         )
 
-        let tmpConfig = FileManager.default.temporaryDirectory.appendingPathComponent("tizi-test-\(UUID().uuidString).json")
-        try data.write(to: tmpConfig)
-        defer { try? FileManager.default.removeItem(at: tmpConfig) }
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: sbPath)
-        proc.arguments = ["check", "-c", tmpConfig.path]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-
-        let errOutput = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        XCTAssertEqual(proc.terminationStatus, 0, "sing-box check failed: \(errOutput)")
+        try assertSingBoxCheckPasses(data, singBoxPath: sbPath, prefix: "tizi-test")
     }
 
     func testLocalV2RayNImportProducesValidSingBoxConfig() throws {
@@ -239,20 +252,12 @@ final class TiziCoreTests: XCTestCase {
             )
         )
 
-        let tmpConfig = FileManager.default.temporaryDirectory.appendingPathComponent("tizi-local-v2rayn-\(UUID().uuidString).json")
-        try data.write(to: tmpConfig)
-        defer { try? FileManager.default.removeItem(at: tmpConfig) }
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: sbPath)
-        proc.arguments = ["check", "-c", tmpConfig.path]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-
-        let errOutput = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        XCTAssertEqual(proc.terminationStatus, 0, "sing-box check failed for imported v2rayN config: \(errOutput)")
+        try assertSingBoxCheckPasses(
+            data,
+            singBoxPath: sbPath,
+            prefix: "tizi-local-v2rayn",
+            context: "sing-box check failed for imported v2rayN config"
+        )
     }
 
     func testLiveSingBoxLifecycleAndClashAPIHotSwitch() async throws {
@@ -457,20 +462,12 @@ final class TiziCoreTests: XCTestCase {
             XCTAssertEqual(list[appleIndex][key] as? String, expected[1])
         }
 
-        let tmpConfig = FileManager.default.temporaryDirectory.appendingPathComponent("tizi-custom-rules-\(UUID().uuidString).json")
-        try data.write(to: tmpConfig)
-        defer { try? FileManager.default.removeItem(at: tmpConfig) }
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: sbPath)
-        proc.arguments = ["check", "-c", tmpConfig.path]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-
-        let errOutput = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        XCTAssertEqual(proc.terminationStatus, 0, "sing-box check failed with custom domain rules: \(errOutput)")
+        try assertSingBoxCheckPasses(
+            data,
+            singBoxPath: sbPath,
+            prefix: "tizi-custom-rules",
+            context: "sing-box check failed with custom domain rules"
+        )
     }
 
     func testLegacyV2RayNPathsAutoMigrateToStandaloneBuiltIn() throws {
@@ -592,20 +589,12 @@ final class TiziCoreTests: XCTestCase {
             "'/Users/me/Application Support/Tizi/a'\\''b.sh'"
         )
 
-        let tmpConfig = FileManager.default.temporaryDirectory.appendingPathComponent("tizi-tun-\(UUID().uuidString).json")
-        try data.write(to: tmpConfig)
-        defer { try? FileManager.default.removeItem(at: tmpConfig) }
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: sbPath)
-        proc.arguments = ["check", "-c", tmpConfig.path]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-
-        let errOutput = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        XCTAssertEqual(proc.terminationStatus, 0, "sing-box check failed for TUN config: \(errOutput)")
+        try assertSingBoxCheckPasses(
+            data,
+            singBoxPath: sbPath,
+            prefix: "tizi-tun",
+            context: "sing-box check failed for TUN config"
+        )
     }
 
     // MARK: - WireGuard Tests
@@ -888,19 +877,7 @@ final class TiziCoreTests: XCTestCase {
                     clashAPISecret: "wg-check"
                 )
             )
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("tizi-wg-\(UUID().uuidString).json")
-            try data.write(to: tmp)
-            defer { try? FileManager.default.removeItem(at: tmp) }
-
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: sbPath)
-            proc.arguments = ["check", "-c", tmp.path]
-            let errPipe = Pipe()
-            proc.standardError = errPipe
-            try proc.run()
-            proc.waitUntilExit()
-            let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            XCTAssertEqual(proc.terminationStatus, 0, "sing-box check failed: \(err)")
+            try assertSingBoxCheckPasses(data, singBoxPath: sbPath, prefix: "tizi-wg")
             return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
 
@@ -1313,18 +1290,12 @@ final class TiziCoreTests: XCTestCase {
         func verifySingBoxCheck(_ data: Data) throws -> [String: Any] {
             let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             if FileManager.default.isExecutableFile(atPath: sbPath) {
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("tizi-probe-\(UUID().uuidString).json")
-                try data.write(to: tmp)
-                defer { try? FileManager.default.removeItem(at: tmp) }
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: sbPath)
-                proc.arguments = ["check", "-c", tmp.path]
-                let errPipe = Pipe()
-                proc.standardError = errPipe
-                try proc.run()
-                proc.waitUntilExit()
-                let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                XCTAssertEqual(proc.terminationStatus, 0, "sing-box probe check failed: \(err)")
+                try assertSingBoxCheckPasses(
+                    data,
+                    singBoxPath: sbPath,
+                    prefix: "tizi-probe",
+                    context: "sing-box probe check failed"
+                )
             }
             return root
         }
@@ -1637,5 +1608,321 @@ final class TiziCoreTests: XCTestCase {
         for (zh, en) in L10n.enTable {
             XCTAssertFalse(en.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty English translation for: \(zh)")
         }
+    }
+
+    func testSubscriptionFetcherHostileUserInfoAndRFC6266Filename() throws {
+        XCTAssertNil(SubscriptionFetcher.parseUserInfoHeader("upload=inf; download=nan; total=1e30; expire=-5"))
+        let mixed = try XCTUnwrap(
+            SubscriptionFetcher.parseUserInfoHeader("upload=12345678901234567; download=inf; total=9007199254740993; expire=nan")
+        )
+        XCTAssertEqual(mixed.uploadBytes, 12_345_678_901_234_567)
+        XCTAssertEqual(mixed.downloadBytes, 0)
+        XCTAssertEqual(mixed.totalBytes, 9_007_199_254_740_993)
+        XCTAssertNil(mixed.expireAt)
+
+        let url = try XCTUnwrap(URL(string: "https://example.com/sub"))
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Disposition": "attachment; filename=\"ascii-fallback.yaml\"; filename*=UTF-8''%E4%B8%BB%E5%8A%9B%E8%AE%A2%E9%98%85.yaml"
+            ]
+        ))
+        XCTAssertEqual(SubscriptionFetcher.parseSuggestedName(from: response), "主力订阅")
+    }
+
+    func testActivitySnapshotNearZeroElapsedAndLedgerPruning() {
+        let now = Date()
+        let item = ActiveConnectionItem(
+            id: "fast",
+            host: "example.com",
+            destinationPort: "443",
+            network: "TCP",
+            upload: 0,
+            download: 100_000,
+            start: now,
+            chains: ["proxy"],
+            rule: "final",
+            processPath: "/Applications/Safari.app/Contents/MacOS/Safari"
+        )
+        let subMs = ActivitySnapshot(items: [item], previous: ["fast": 0], since: now.addingTimeInterval(-0.0001), now: now)
+        XCTAssertEqual(subMs.proxyBytes, 100_000)
+        XCTAssertEqual(subMs.apps["Safari"]?.rate, 0)
+
+        var ledger = TrafficLedgerData()
+        for dayOffset in (0..<50).reversed() {
+            let day = Calendar.current.date(byAdding: .day, value: -dayOffset, to: now)!
+            ledger.recordRoutes(proxy: 100, direct: -50, on: day)
+        }
+        XCTAssertLessThanOrEqual(ledger.daily.count, 46)
+        XCTAssertEqual(ledger.todayRecord(referenceDate: now).observedDirect, 0)
+        XCTAssertEqual(ledger.todayRecord(referenceDate: now).observedProxy, 100)
+    }
+
+    func testShareLinkParserProtocolEdgeCasesAndExportRoundTrips() throws {
+        let hy2 = try XCTUnwrap(ShareLinkParser.parseURI("hy2://alice:secret@hy.example.com:8443?sni=hy.example.com&alpn=h3&upmbps=100&downmbps=200&insecure=1#Hy2"))
+        XCTAssertEqual(hy2.password, "alice:secret")
+        XCTAssertEqual(hy2.alpn, ["h3"])
+        XCTAssertEqual(hy2.upMbps, 100)
+        XCTAssertEqual(hy2.downMbps, 200)
+        let hy2Reparsed = try XCTUnwrap(ShareLinkParser.parseURI(ShareLinkParser.exportURI(for: hy2)))
+        XCTAssertEqual(hy2Reparsed.password, "alice:secret")
+        XCTAssertEqual(hy2Reparsed.alpn, ["h3"])
+        XCTAssertEqual(hy2Reparsed.upMbps, 100)
+        XCTAssertEqual(hy2Reparsed.downMbps, 200)
+        XCTAssertTrue(hy2Reparsed.allowInsecure)
+
+        let ss = try XCTUnwrap(ShareLinkParser.parseURI("ss://2022-blake3-aes-128-gcm:mykey123@[2001:db8::1]:8388#SS2022"))
+        XCTAssertEqual(ss.method, "2022-blake3-aes-128-gcm")
+        XCTAssertEqual(ss.password, "mykey123")
+        XCTAssertEqual(ss.server, "2001:db8::1")
+        let ssExported = ShareLinkParser.exportURI(for: ss)
+        XCTAssertTrue(ssExported.contains("[2001:db8::1]:8388"))
+        XCTAssertEqual(ShareLinkParser.parseURI(ssExported)?.password, "mykey123")
+
+        let trojan = try XCTUnwrap(ShareLinkParser.parseURI("trojan://pw@t.example.com:443?security=reality&type=grpc&serviceName=svc&sni=s.example.com&pbk=PUBKEY&sid=ab12&alpn=h2&allowInsecure=1#Trojan"))
+        let trojanReparsed = try XCTUnwrap(ShareLinkParser.parseURI(ShareLinkParser.exportURI(for: trojan)))
+        XCTAssertEqual(trojanReparsed.grpcServiceName, "svc")
+        XCTAssertEqual(trojanReparsed.realityPublicKey, "PUBKEY")
+        XCTAssertEqual(trojanReparsed.realityShortId, "ab12")
+        XCTAssertEqual(trojanReparsed.alpn, ["h2"])
+
+        let tuic = try XCTUnwrap(ShareLinkParser.parseURI("tuic://11111111-1111-1111-1111-111111111111:tuicpass@tuic.example.com:443?alpn=h3&allow_insecure=1&congestion_control=bbr#TUIC"))
+        let tuicReparsed = try XCTUnwrap(ShareLinkParser.parseURI(ShareLinkParser.exportURI(for: tuic)))
+        XCTAssertEqual(tuicReparsed.password, "tuicpass")
+        XCTAssertTrue(tuicReparsed.allowInsecure)
+        XCTAssertEqual(tuicReparsed.alpn, ["h3"])
+
+        let socks = try XCTUnwrap(ShareLinkParser.parseURI("socks5://user1:pass1@198.51.100.5:1080#Socks"))
+        let socksReparsed = try XCTUnwrap(ShareLinkParser.parseURI(ShareLinkParser.exportURI(for: socks)))
+        XCTAssertEqual(socksReparsed.username, "user1")
+        XCTAssertEqual(socksReparsed.password, "pass1")
+
+        XCTAssertNil(ShareLinkParser.parseURI("ss://YWVzLTI1Ni1nY206cHc=@198.51.100.1:70000#BadPort"))
+        XCTAssertNil(ShareLinkParser.parseURI("trojan://pw@example.com:0#ZeroPort"))
+
+        let yaml = """
+        proxies:
+          - name: InlineCommentSS
+            type: ss
+            server: 198.51.100.10 # primary host
+            port: 8388 # port comment
+            cipher: aes-256-gcm
+            password: pass#notcomment
+          - name: InlineTUIC
+            type: tuic
+            server: tuic.example.com
+            port: 443
+            uuid: 11111111-1111-1111-1111-111111111111
+            password: secret
+            alpn: [h3]
+        """
+        let parsedYAML = ShareLinkParser.parse(text: yaml)
+        XCTAssertEqual(parsedYAML.count, 2)
+        XCTAssertEqual(parsedYAML[0].server, "198.51.100.10")
+        XCTAssertEqual(parsedYAML[0].port, 8388)
+        XCTAssertEqual(parsedYAML[0].password, "pass#notcomment")
+        XCTAssertEqual(parsedYAML[1].protocolType, .tuic)
+        XCTAssertEqual(parsedYAML[1].alpn, ["h3"])
+    }
+
+    func testConfigBuilderProbeSkipsMalformedWireGuardAndNoQUICUTLS() throws {
+        let goodSS = ProxyNode(name: "SS", protocolType: .shadowsocks, server: "198.51.100.1", port: 8388, password: "pw", method: "aes-256-gcm")
+        let badWG = ProxyNode(name: "BrokenWG", protocolType: .wireguard, server: "198.51.100.2", port: 51820)
+        let hy2WithFP = ProxyNode(name: "Hy2", protocolType: .hysteria2, server: "198.51.100.3", port: 443, password: "pw", tlsMode: .tls, fingerprint: "chrome")
+
+        let probeData = try SingBoxConfigBuilder.buildProbeJSONData(
+            nodes: [goodSS, badWG, hy2WithFP],
+            clashAPIPort: 19290,
+            clashAPISecret: "probe-sec"
+        )
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: probeData) as? [String: Any])
+        XCTAssertNil(root["endpoints"])
+        let hy2Outbound = SingBoxConfigBuilder.buildOutbound(for: hy2WithFP)
+        let hy2TLS = hy2Outbound["tls"] as? [String: Any]
+        XCTAssertNil(hy2TLS?["utls"], "QUIC protocols must never emit uTLS")
+
+        let sbPath = AppSettings.defaultSingBoxPath()
+        if FileManager.default.isExecutableFile(atPath: sbPath) {
+            try assertSingBoxCheckPasses(probeData, singBoxPath: sbPath, prefix: "tizi-probe-filter")
+        }
+
+        var renamed = goodSS
+        renamed.name = "Renamed"
+        renamed.latencyMs = 42
+        renamed.isPinned = true
+        XCTAssertTrue(goodSS.hasSameOutboundConfig(as: renamed))
+        var moved = goodSS
+        moved.port = 8389
+        XCTAssertFalse(goodSS.hasSameOutboundConfig(as: moved))
+
+        XCTAssertEqual(ExitIPInfo(ip: "1.1.1.1", countryCode: "--", country: "", city: "", isp: "").flagEmoji, "🌐")
+        XCTAssertEqual(ExitIPInfo(ip: "1.1.1.1", countryCode: "JP", country: "Japan", city: "", isp: "").flagEmoji, "🇯🇵")
+        var settings = AppSettings()
+        settings.domainNodes["Example.COM"] = goodSS.id
+        XCTAssertEqual(settings.domainRoutes["example.com"], .node(goodSS.id))
+    }
+
+    func testConfigStoreAsyncWriteAndReadYourOwnWrites() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("tizi-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let store = ConfigStore(baseDirectory: tmpDir)
+        let node = ProxyNode(name: "Saved", protocolType: .shadowsocks, server: "198.51.100.9", port: 8388, password: "pw", method: "aes-256-gcm")
+        store.saveNodesAsync([node])
+        let loaded = store.loadNodes()
+        XCTAssertEqual(loaded.map(\.id), [node.id])
+        let attrs = try FileManager.default.attributesOfItem(atPath: tmpDir.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o700)
+    }
+
+    @MainActor
+    func testAdaptiveRoutingHostnameAndPreferredThresholds() {
+        XCTAssertEqual(AdaptiveRouting.hostname("https://Example.COM/path?q=1"), "example.com")
+        XCTAssertNil(AdaptiveRouting.hostname("http://example.com"))
+        XCTAssertNil(AdaptiveRouting.hostname("198.51.100.1"))
+        XCTAssertNil(AdaptiveRouting.hostname("printer.local"))
+        XCTAssertNil(AdaptiveRouting.hostname("https://user:pass@example.com"))
+
+        XCTAssertEqual(AdaptiveRouting.preferred(direct: [50, 60], proxy: [300, 320], affinity: nil), .direct)
+        XCTAssertEqual(AdaptiveRouting.preferred(direct: [100, 100], proxy: [120, 120], affinity: .proxy), .proxy)
+        XCTAssertNil(AdaptiveRouting.preferred(direct: [100], proxy: [200], affinity: nil))
+    }
+
+    func testSingBoxProcessManagerStripANSIAndPortBounds() {
+        XCTAssertEqual(SingBoxProcessManager.stripANSI("\u{1B}[32mINFO\u{1B}[0m connected"), "INFO connected")
+        XCTAssertEqual(SingBoxProcessManager.stripANSI("plain log line"), "plain log line")
+        XCTAssertFalse(SingBoxProcessManager.isPortAvailable(0))
+        XCTAssertFalse(SingBoxProcessManager.isPortAvailable(-1))
+        XCTAssertFalse(SingBoxProcessManager.isPortAvailable(65536))
+        let port = SingBoxProcessManager.findAvailablePort(preferred: 65535)
+        XCTAssertTrue((1...65535).contains(port))
+    }
+
+    func testProxyHelperBundleFingerprintDetectsChanges() throws {
+        let tmpBundle = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tizi-helper-fp-\(UUID().uuidString).app", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpBundle) }
+
+        let execURL = tmpBundle.appendingPathComponent(ProxyHelper.executableRelativePath)
+        let plistURL = tmpBundle.appendingPathComponent(ProxyHelper.plistRelativePath)
+        try FileManager.default.createDirectory(at: execURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        XCTAssertNil(ProxyHelper.bundleFingerprint(appBundleURL: tmpBundle))
+
+        try Data("helper-binary-v1".utf8).write(to: execURL)
+        XCTAssertNil(ProxyHelper.bundleFingerprint(appBundleURL: tmpBundle))
+
+        try Data("plist-v1".utf8).write(to: plistURL)
+        let fp1 = try XCTUnwrap(ProxyHelper.bundleFingerprint(appBundleURL: tmpBundle))
+        XCTAssertEqual(fp1.count, 64)
+        XCTAssertEqual(ProxyHelper.bundleFingerprint(appBundleURL: tmpBundle), fp1)
+
+        try Data("helper-binary-v2".utf8).write(to: execURL)
+        let fp2 = try XCTUnwrap(ProxyHelper.bundleFingerprint(appBundleURL: tmpBundle))
+        XCTAssertNotEqual(fp1, fp2)
+
+        try Data("plist-v2".utf8).write(to: plistURL)
+        let fp3 = try XCTUnwrap(ProxyHelper.bundleFingerprint(appBundleURL: tmpBundle))
+        XCTAssertNotEqual(fp2, fp3)
+    }
+
+    func testAppResourcesBundledResourceURLSupportsNativeAndSwiftBuildLayouts() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("tizi-res-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        func makeAppBundle(named name: String) throws -> (bundle: Bundle, resourcesDir: URL) {
+            let appURL = root.appendingPathComponent("\(name).app", isDirectory: true)
+            let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+            let resources = contents.appendingPathComponent("Resources", isDirectory: true)
+            try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+            let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.tizi.test.\(name)</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            </dict></plist>
+            """
+            try Data(plist.utf8).write(to: contents.appendingPathComponent("Info.plist"))
+            let bundle = try XCTUnwrap(Bundle(url: appURL))
+            return (bundle, resources)
+        }
+
+        // 1. Native SwiftPM flat bundle inside Contents/Resources/Tizi_Tizi.bundle/Tizi.svg
+        let (nativeApp, nativeResources) = try makeAppBundle(named: "NativeApp")
+        let flatSVG = nativeResources.appendingPathComponent("Tizi_Tizi.bundle/Tizi.svg")
+        try fm.createDirectory(at: flatSVG.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("<svg/>".utf8).write(to: flatSVG)
+        let resolvedFlat = AppResources.bundledResourceURL(
+            named: "Tizi",
+            withExtension: "svg",
+            mainBundle: nativeApp,
+            currentDirectoryPath: root.path
+        )
+        XCTAssertEqual(resolvedFlat?.standardizedFileURL, flatSVG.standardizedFileURL)
+
+        // 2. SwiftBuild structured bundle inside Contents/Resources/Tizi_Tizi.bundle/Contents/Resources/Tizi.svg
+        let (swiftBuildApp, swiftBuildResources) = try makeAppBundle(named: "SwiftBuildApp")
+        let nestedSVG = swiftBuildResources.appendingPathComponent("Tizi_Tizi.bundle/Contents/Resources/Tizi.svg")
+        try fm.createDirectory(at: nestedSVG.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("<svg/>".utf8).write(to: nestedSVG)
+        let resolvedNested = AppResources.bundledResourceURL(
+            named: "Tizi",
+            withExtension: "svg",
+            mainBundle: swiftBuildApp,
+            currentDirectoryPath: root.path
+        )
+        XCTAssertEqual(resolvedNested?.standardizedFileURL, nestedSVG.standardizedFileURL)
+
+        // 3. Direct resource in Contents/Resources/Tizi.svg
+        let (directApp, directResources) = try makeAppBundle(named: "DirectApp")
+        let directSVG = directResources.appendingPathComponent("Tizi.svg")
+        try Data("<svg/>".utf8).write(to: directSVG)
+        let resolvedDirect = AppResources.bundledResourceURL(
+            named: "Tizi",
+            withExtension: "svg",
+            mainBundle: directApp,
+            currentDirectoryPath: root.path
+        )
+        XCTAssertEqual(resolvedDirect?.standardizedFileURL, directSVG.standardizedFileURL)
+
+        // 4. CLI build directory layout (<binDir>/Tizi_Tizi.bundle/Tizi.svg)
+        let cliDir = root.appendingPathComponent("cli-bin", isDirectory: true)
+        let cliSVG = cliDir.appendingPathComponent("Tizi_Tizi.bundle/Tizi.svg")
+        try fm.createDirectory(at: cliSVG.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("<svg/>".utf8).write(to: cliSVG)
+        let cliBundle = try XCTUnwrap(Bundle(url: cliDir))
+        let resolvedCLI = AppResources.bundledResourceURL(
+            named: "Tizi",
+            withExtension: "svg",
+            mainBundle: cliBundle,
+            currentDirectoryPath: root.path
+        )
+        XCTAssertEqual(resolvedCLI?.standardizedFileURL, cliSVG.standardizedFileURL)
+
+        // 5. Missing resource returns nil instead of trapping
+        let (emptyApp, _) = try makeAppBundle(named: "EmptyApp")
+        XCTAssertNil(AppResources.bundledResourceURL(
+            named: "Tizi",
+            withExtension: "svg",
+            mainBundle: emptyApp,
+            currentDirectoryPath: root.path
+        ))
+
+        // 6. Workspace fallback resolves when bundle has no copy
+        let fallbackSVG = root.appendingPathComponent("Sources/Tizi/AppIcon.icon/Assets/Tizi.svg")
+        try fm.createDirectory(at: fallbackSVG.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("<svg/>".utf8).write(to: fallbackSVG)
+        let resolvedWorkspace = AppResources.bundledResourceURL(
+            named: "Tizi",
+            withExtension: "svg",
+            mainBundle: emptyApp,
+            workspaceRelativePath: "Sources/Tizi/AppIcon.icon/Assets/Tizi.svg",
+            currentDirectoryPath: root.path
+        )
+        XCTAssertEqual(resolvedWorkspace?.standardizedFileURL, fallbackSVG.standardizedFileURL)
     }
 }

@@ -302,7 +302,7 @@ private struct SubscriptionCard: View {
 
                     HStack(spacing: 6) {
                         if let updated = subscription.lastUpdated {
-                            let time = updated.formatted(date: .abbreviated, time: .shortened)
+                            let time = Formatters.dateTime(updated, date: .abbreviated, time: .shortened)
                             Text(L10n.tr("更新于 \(time)", "Updated \(time)"))
                         } else {
                             Text(L10n.tr("尚未更新"))

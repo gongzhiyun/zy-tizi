@@ -118,7 +118,7 @@ public enum ShareLinkParser {
         let (main, fragmentRemark) = splitURIFragment(uri)
         if let comps = URLComponents(string: main),
            let host = comps.host?.nonEmpty,
-           let port = comps.port,
+           let port = comps.port, (1...65535).contains(port),
            let uuid = comps.user?.nonEmpty {
             let q = queryMap(comps)
             let remark = fragmentRemark ?? decodeFragment(q["remarks"]) ?? "\(host):\(port)"
@@ -227,7 +227,7 @@ public enum ShareLinkParser {
         else { return nil }
 
         guard let server = stringValue(json["add"])?.nonEmpty,
-              let port = intValue(json["port"]), port > 0,
+              let port = intValue(json["port"]), (1...65535).contains(port),
               let uuid = stringValue(json["id"])?.nonEmpty
         else { return nil }
 
@@ -268,7 +268,7 @@ public enum ShareLinkParser {
         let (main, fragmentRemark) = splitURIFragment(uri)
         guard let comps = URLComponents(string: main),
               let host = comps.host?.nonEmpty,
-              let port = comps.port,
+              let port = comps.port, (1...65535).contains(port),
               let password = comps.user?.nonEmpty
         else { return nil }
 
@@ -323,7 +323,12 @@ public enum ShareLinkParser {
             let hostPortPart = String(body[body.index(after: atIdx)...])
             guard let (host, port) = splitHostPort(hostPortPart) else { return nil }
 
-            let decodedUser = decodeBase64Flexible(userPart) ?? userPart.removingPercentEncoding ?? userPart
+            let decodedUser: String
+            if userPart.contains(":") {
+                decodedUser = userPart.removingPercentEncoding ?? userPart
+            } else {
+                decodedUser = decodeBase64Flexible(userPart) ?? userPart.removingPercentEncoding ?? userPart
+            }
             guard let colonIdx = decodedUser.firstIndex(of: ":") else { return nil }
             let method = String(decodedUser[..<colonIdx])
             let password = String(decodedUser[decodedUser.index(after: colonIdx)...])
@@ -373,11 +378,16 @@ public enum ShareLinkParser {
         let (main, fragmentRemark) = splitURIFragment(normalized)
         guard let comps = URLComponents(string: main),
               let host = comps.host?.nonEmpty,
-              let port = comps.port
+              let port = comps.port, (1...65535).contains(port)
         else { return nil }
 
         let q = queryMap(comps)
-        let password = comps.user?.nonEmpty ?? comps.password?.nonEmpty ?? ""
+        let password: String
+        if let user = comps.user?.nonEmpty, let pass = comps.password?.nonEmpty {
+            password = "\(user):\(pass)"
+        } else {
+            password = comps.user?.nonEmpty ?? comps.password?.nonEmpty ?? ""
+        }
         let remark = fragmentRemark ?? "\(host):\(port)"
 
         return ProxyNode(
@@ -404,7 +414,7 @@ public enum ShareLinkParser {
         let (main, fragmentRemark) = splitURIFragment(uri)
         guard let comps = URLComponents(string: main),
               let host = comps.host?.nonEmpty,
-              let port = comps.port,
+              let port = comps.port, (1...65535).contains(port),
               let uuid = comps.user?.nonEmpty
         else { return nil }
 
@@ -745,7 +755,7 @@ public enum ShareLinkParser {
         let (main, fragmentRemark) = splitURIFragment(uri)
         guard let comps = URLComponents(string: main),
               let host = comps.host?.nonEmpty,
-              let port = comps.port
+              let port = comps.port, (1...65535).contains(port)
         else { return nil }
         let remark = fragmentRemark ?? "\(host):\(port)"
         return ProxyNode(
@@ -806,6 +816,7 @@ public enum ShareLinkParser {
             ]
             if let fp = node.fingerprint?.nonEmpty { payload["fp"] = fp }
             if !node.alpn.isEmpty { payload["alpn"] = node.alpn.joined(separator: ",") }
+            if node.allowInsecure { payload["skip-cert-verify"] = true }
             if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
                 return "vmess://\(data.base64EncodedString())"
             }
@@ -823,8 +834,12 @@ public enum ShareLinkParser {
             ]
             if let sni = node.sni?.nonEmpty { items.append(URLQueryItem(name: "sni", value: sni)) }
             if let fp = node.fingerprint?.nonEmpty { items.append(URLQueryItem(name: "fp", value: fp)) }
-            if let path = node.wsPath?.nonEmpty { items.append(URLQueryItem(name: "path", value: path)) }
-            if let host = node.wsHost?.nonEmpty { items.append(URLQueryItem(name: "host", value: host)) }
+            if let pbk = node.realityPublicKey?.nonEmpty { items.append(URLQueryItem(name: "pbk", value: pbk)) }
+            if let sid = node.realityShortId?.nonEmpty { items.append(URLQueryItem(name: "sid", value: sid)) }
+            if let path = node.wsPath?.nonEmpty ?? node.httpPath?.nonEmpty { items.append(URLQueryItem(name: "path", value: path)) }
+            if let host = node.wsHost?.nonEmpty ?? node.httpHost?.nonEmpty { items.append(URLQueryItem(name: "host", value: host)) }
+            if let svc = node.grpcServiceName?.nonEmpty { items.append(URLQueryItem(name: "serviceName", value: svc)) }
+            if !node.alpn.isEmpty { items.append(URLQueryItem(name: "alpn", value: node.alpn.joined(separator: ","))) }
             if node.allowInsecure { items.append(URLQueryItem(name: "allowInsecure", value: "1")) }
             comps.queryItems = items
             return (comps.string ?? "") + "#\(encodedName)"
@@ -832,7 +847,8 @@ public enum ShareLinkParser {
         case .shadowsocks:
             let cred = "\(node.method ?? "aes-256-gcm"):\(node.password ?? "")"
             let encodedCred = Data(cred.utf8).base64EncodedString()
-            return "ss://\(encodedCred)@\(node.server):\(node.port)#\(encodedName)"
+            let endpoint = WireGuardHelper.formatEndpoint(host: node.server, port: node.port)
+            return "ss://\(encodedCred)@\(endpoint)#\(encodedName)"
 
         case .hysteria2:
             var comps = URLComponents()
@@ -842,9 +858,12 @@ public enum ShareLinkParser {
             comps.port = node.port
             var items: [URLQueryItem] = []
             if let sni = node.sni?.nonEmpty { items.append(URLQueryItem(name: "sni", value: sni)) }
+            if !node.alpn.isEmpty { items.append(URLQueryItem(name: "alpn", value: node.alpn.joined(separator: ","))) }
             if node.allowInsecure { items.append(URLQueryItem(name: "insecure", value: "1")) }
             if let obfs = node.obfsType?.nonEmpty { items.append(URLQueryItem(name: "obfs", value: obfs)) }
             if let obfsPw = node.obfsPassword?.nonEmpty { items.append(URLQueryItem(name: "obfs-password", value: obfsPw)) }
+            if let up = node.upMbps, up > 0 { items.append(URLQueryItem(name: "upmbps", value: String(up))) }
+            if let down = node.downMbps, down > 0 { items.append(URLQueryItem(name: "downmbps", value: String(down))) }
             if !items.isEmpty { comps.queryItems = items }
             return (comps.string ?? "") + "#\(encodedName)"
 
@@ -857,6 +876,8 @@ public enum ShareLinkParser {
             comps.port = node.port
             var items: [URLQueryItem] = []
             if let sni = node.sni?.nonEmpty { items.append(URLQueryItem(name: "sni", value: sni)) }
+            if !node.alpn.isEmpty { items.append(URLQueryItem(name: "alpn", value: node.alpn.joined(separator: ","))) }
+            if node.allowInsecure { items.append(URLQueryItem(name: "allow_insecure", value: "1")) }
             if let cc = node.congestionControl?.nonEmpty { items.append(URLQueryItem(name: "congestion_control", value: cc)) }
             if !items.isEmpty { comps.queryItems = items }
             return (comps.string ?? "") + "#\(encodedName)"
@@ -895,11 +916,22 @@ public enum ShareLinkParser {
             let querySuffix = query.isEmpty ? "" : "?\(query)"
             return "wireguard://\(priv)@\(endpoint)\(querySuffix)#\(encodedName)"
 
-        case .socks:
-            return "socks5://\(node.server):\(node.port)#\(encodedName)"
-
-        case .http:
-            return "http://\(node.server):\(node.port)#\(encodedName)"
+        case .socks, .http:
+            let scheme = node.protocolType == .socks ? "socks5" : "http"
+            let endpoint = WireGuardHelper.formatEndpoint(host: node.server, port: node.port)
+            let userInfo: String
+            if let user = node.username?.nonEmpty {
+                let encodedUser = user.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? user
+                if let pw = node.password?.nonEmpty {
+                    let encodedPw = pw.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? pw
+                    userInfo = "\(encodedUser):\(encodedPw)@"
+                } else {
+                    userInfo = "\(encodedUser)@"
+                }
+            } else {
+                userInfo = ""
+            }
+            return "\(scheme)://\(userInfo)\(endpoint)#\(encodedName)"
         }
     }
 
@@ -1108,21 +1140,36 @@ public enum ShareLinkParser {
         guard let colon = s.firstIndex(of: ":") else { return nil }
         let key = s[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var val = s[s.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
-        if (val.hasPrefix("\"") && val.hasSuffix("\"")) || (val.hasPrefix("'") && val.hasSuffix("'")) {
+        if (val.hasPrefix("\"") && val.hasSuffix("\"") && val.count >= 2)
+            || (val.hasPrefix("'") && val.hasSuffix("'") && val.count >= 2) {
             val = String(val.dropFirst().dropLast())
+        } else if val.hasPrefix("#") {
+            val = ""
+        } else if !val.hasPrefix("{") {
+            if let commentRange = val.range(of: " #") ?? val.range(of: "\t#") {
+                val = val[..<commentRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         }
         guard !key.isEmpty else { return nil }
         return (key, val)
     }
 
+    private static func parseClashMbps(_ raw: String?) -> Int? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let digits = raw.prefix { $0.isNumber }
+        guard let value = Int(digits), value > 0 else { return nil }
+        return value
+    }
+
     private static func buildClashNode(from map: [String: String], subscriptionId: UUID?) -> ProxyNode? {
         guard let type = map["type"]?.lowercased(),
               let server = map["server"]?.nonEmpty,
-              let port = map["port"].flatMap(Int.init), port > 0
+              let port = map["port"].flatMap(Int.init), (1...65535).contains(port)
         else { return nil }
 
         let name = map["name"]?.nonEmpty ?? "\(server):\(port)"
         let insecure = isTruthy(map["skip-cert-verify"])
+        let alpn = WireGuardHelper.parseStringList(map["alpn"])
 
         switch type {
         case "ss", "shadowsocks":
@@ -1147,11 +1194,12 @@ public enum ShareLinkParser {
                 alterId: map["alterid"].flatMap(Int.init) ?? 0,
                 security: map["cipher"]?.nonEmpty ?? "auto",
                 transport: transport,
-                wsPath: map["ws-opts.path"]?.nonEmpty ?? map["path"]?.nonEmpty,
-                wsHost: map["ws-opts.headers.host"]?.nonEmpty,
-                grpcServiceName: map["grpc-opts.grpc-service-name"]?.nonEmpty,
+                wsPath: (transport == .ws || transport == .httpupgrade) ? (map["ws-opts.path"]?.nonEmpty ?? map["path"]?.nonEmpty) : nil,
+                wsHost: (transport == .ws || transport == .httpupgrade) ? map["ws-opts.headers.host"]?.nonEmpty : nil,
+                grpcServiceName: transport == .grpc ? map["grpc-opts.grpc-service-name"]?.nonEmpty : nil,
                 tlsMode: tls ? .tls : .none,
                 sni: map["servername"]?.nonEmpty ?? map["sni"]?.nonEmpty,
+                alpn: alpn,
                 fingerprint: map["client-fingerprint"]?.nonEmpty,
                 allowInsecure: insecure,
                 subscriptionId: subscriptionId
@@ -1168,11 +1216,12 @@ public enum ShareLinkParser {
                 uuid: map["uuid"]?.nonEmpty,
                 flow: map["flow"]?.nonEmpty,
                 transport: transport,
-                wsPath: map["ws-opts.path"]?.nonEmpty ?? map["path"]?.nonEmpty,
-                wsHost: map["ws-opts.headers.host"]?.nonEmpty,
-                grpcServiceName: map["grpc-opts.grpc-service-name"]?.nonEmpty,
+                wsPath: (transport == .ws || transport == .httpupgrade) ? (map["ws-opts.path"]?.nonEmpty ?? map["path"]?.nonEmpty) : nil,
+                wsHost: (transport == .ws || transport == .httpupgrade) ? map["ws-opts.headers.host"]?.nonEmpty : nil,
+                grpcServiceName: transport == .grpc ? map["grpc-opts.grpc-service-name"]?.nonEmpty : nil,
                 tlsMode: tlsMode,
                 sni: map["servername"]?.nonEmpty ?? map["sni"]?.nonEmpty,
+                alpn: alpn,
                 fingerprint: map["client-fingerprint"]?.nonEmpty,
                 allowInsecure: insecure,
                 realityPublicKey: map["reality-opts.public-key"]?.nonEmpty,
@@ -1188,11 +1237,12 @@ public enum ShareLinkParser {
                 port: port,
                 password: map["password"]?.nonEmpty,
                 transport: transport,
-                wsPath: map["ws-opts.path"]?.nonEmpty,
-                wsHost: map["ws-opts.headers.host"]?.nonEmpty,
-                grpcServiceName: map["grpc-opts.grpc-service-name"]?.nonEmpty,
+                wsPath: (transport == .ws || transport == .httpupgrade) ? map["ws-opts.path"]?.nonEmpty : nil,
+                wsHost: (transport == .ws || transport == .httpupgrade) ? map["ws-opts.headers.host"]?.nonEmpty : nil,
+                grpcServiceName: transport == .grpc ? map["grpc-opts.grpc-service-name"]?.nonEmpty : nil,
                 tlsMode: .tls,
                 sni: map["sni"]?.nonEmpty ?? map["servername"]?.nonEmpty ?? server,
+                alpn: alpn,
                 fingerprint: map["client-fingerprint"]?.nonEmpty,
                 allowInsecure: insecure,
                 subscriptionId: subscriptionId
@@ -1206,9 +1256,50 @@ public enum ShareLinkParser {
                 password: map["password"]?.nonEmpty,
                 tlsMode: .tls,
                 sni: map["sni"]?.nonEmpty ?? server,
+                alpn: alpn,
                 allowInsecure: insecure,
                 obfsType: map["obfs"]?.nonEmpty,
                 obfsPassword: map["obfs-password"]?.nonEmpty,
+                upMbps: parseClashMbps(map["up"]),
+                downMbps: parseClashMbps(map["down"]),
+                subscriptionId: subscriptionId
+            )
+        case "tuic":
+            return ProxyNode(
+                name: name,
+                protocolType: .tuic,
+                server: server,
+                port: port,
+                uuid: map["uuid"]?.nonEmpty,
+                password: map["password"]?.nonEmpty,
+                tlsMode: .tls,
+                sni: map["sni"]?.nonEmpty ?? server,
+                alpn: alpn,
+                allowInsecure: insecure,
+                congestionControl: map["congestion-controller"]?.nonEmpty ?? map["congestion-control"]?.nonEmpty ?? "bbr",
+                subscriptionId: subscriptionId
+            )
+        case "socks5", "socks":
+            return ProxyNode(
+                name: name,
+                protocolType: .socks,
+                server: server,
+                port: port,
+                password: map["password"]?.nonEmpty,
+                username: map["username"]?.nonEmpty,
+                subscriptionId: subscriptionId
+            )
+        case "http":
+            return ProxyNode(
+                name: name,
+                protocolType: .http,
+                server: server,
+                port: port,
+                password: map["password"]?.nonEmpty,
+                username: map["username"]?.nonEmpty,
+                tlsMode: isTruthy(map["tls"]) ? .tls : .none,
+                sni: map["sni"]?.nonEmpty,
+                allowInsecure: insecure,
                 subscriptionId: subscriptionId
             )
         case "wireguard", "wg":
@@ -1286,13 +1377,13 @@ public enum ShareLinkParser {
         if str.hasPrefix("["), let closeBracket = str.firstIndex(of: "]") {
             let host = String(str[str.index(after: str.startIndex)..<closeBracket])
             let after = str[str.index(after: closeBracket)...]
-            guard after.hasPrefix(":"), let port = Int(after.dropFirst()), port > 0 else { return nil }
+            guard after.hasPrefix(":"), let port = Int(after.dropFirst()), (1...65535).contains(port) else { return nil }
             return (host, port)
         }
         guard let colon = str.lastIndex(of: ":") else { return nil }
         let host = String(str[..<colon])
         let portStr = String(str[str.index(after: colon)...])
-        guard !host.isEmpty, let port = Int(portStr), port > 0 else { return nil }
+        guard !host.isEmpty, let port = Int(portStr), (1...65535).contains(port) else { return nil }
         return (host, port)
     }
 

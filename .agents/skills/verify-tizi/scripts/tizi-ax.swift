@@ -44,7 +44,10 @@ func axElementSummary(_ el: AXUIElement) -> (role: String, subrole: String, titl
     return (role, subrole, title, desc, help, value, id, enabled)
 }
 
-func dumpTree(_ el: AXUIElement, depth: Int = 0, lines: inout [String]) {
+private let maxAXDepth = 64
+
+func dumpTree(_ el: AXUIElement, depth: Int = 0, visited: inout Set<AXUIElement>, lines: inout [String]) {
+    guard depth < maxAXDepth, visited.insert(el).inserted else { return }
     let info = axElementSummary(el)
     let indent = String(repeating: "  ", count: depth)
     var parts: [String] = [info.subrole.isEmpty ? "[\(info.role)]" : "[\(info.role)/\(info.subrole)]"]
@@ -56,7 +59,7 @@ func dumpTree(_ el: AXUIElement, depth: Int = 0, lines: inout [String]) {
     if !info.enabled { parts.append("enabled=false") }
     lines.append(indent + parts.joined(separator: " "))
     for child in axChildren(el) {
-        dumpTree(child, depth: depth + 1, lines: &lines)
+        dumpTree(child, depth: depth + 1, visited: &visited, lines: &lines)
     }
 }
 
@@ -70,13 +73,18 @@ func jsonQuote(_ s: String) -> String {
 
 func descendantTexts(_ el: AXUIElement) -> [String] {
     var out: [String] = []
-    let info = axElementSummary(el)
-    for t in [info.title, info.desc, info.value, info.help] where !t.isEmpty {
-        out.append(t)
+    var visited = Set<AXUIElement>()
+    func collect(_ node: AXUIElement, depth: Int) {
+        guard depth < maxAXDepth, visited.insert(node).inserted else { return }
+        let info = axElementSummary(node)
+        for t in [info.title, info.desc, info.value, info.help] where !t.isEmpty {
+            out.append(t)
+        }
+        for child in axChildren(node) {
+            collect(child, depth: depth + 1)
+        }
     }
-    for child in axChildren(el) {
-        out.append(contentsOf: descendantTexts(child))
-    }
+    collect(el, depth: 0)
     return out
 }
 
@@ -104,17 +112,19 @@ func findElements(
     includeChildren: Bool = false
 ) -> [AXUIElement] {
     var found: [AXUIElement] = []
-    func visit(_ el: AXUIElement) {
+    var visited = Set<AXUIElement>()
+    func visit(_ el: AXUIElement, depth: Int) {
+        guard depth < maxAXDepth, visited.insert(el).inserted else { return }
         let info = axElementSummary(el)
         let roleOK = (role == nil || role!.isEmpty || info.role == role! || info.subrole == role!)
         if roleOK && matchesText(el, query: query, contains: contains, includeChildren: includeChildren) {
             found.append(el)
         }
         for child in axChildren(el) {
-            visit(child)
+            visit(child, depth: depth + 1)
         }
     }
-    visit(root)
+    visit(root, depth: 0)
     return found
 }
 
@@ -212,9 +222,10 @@ case "tree":
     let wins = appWindows(pid: pid)
     guard !wins.isEmpty else { fail("No windows for PID \(pid)") }
     var lines: [String] = []
+    var visited = Set<AXUIElement>()
     for (i, w) in wins.enumerated() {
         lines.append("=== Window \(i) ===")
-        dumpTree(w, depth: 0, lines: &lines)
+        dumpTree(w, depth: 0, visited: &visited, lines: &lines)
     }
     print(lines.joined(separator: "\n"))
 

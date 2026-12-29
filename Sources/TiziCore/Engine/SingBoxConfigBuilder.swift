@@ -65,7 +65,6 @@ public enum SingBoxConfigBuilder {
         }
         let nodeTags = usableNodes.map(\.singBoxTag)
 
-        // Discover available local SRS rule sets (user-updated > bundled > custom)
         let customRulesDir = options.settings.rulesDirectory
         let privateSitePath = AppResources.resolveRuleFilePath(named: "geosite-private.srs", customDirectory: customRulesDir)
         let cnSitePath = AppResources.resolveRuleFilePath(named: "geosite-cn.srs", customDirectory: customRulesDir)
@@ -115,7 +114,7 @@ public enum SingBoxConfigBuilder {
 
         // Match narrow exceptions before their parent domain in both DNS and routing.
         let manual = options.settings.domainRoutes
-        let tags = Dictionary(uniqueKeysWithValues: usableNodes.map { ($0.id, $0.singBoxTag) })
+        let tags = Dictionary(usableNodes.map { ($0.id, $0.singBoxTag) }, uniquingKeysWith: { first, _ in first })
         let domains = options.settings.customDirectDomains + options.settings.customProxyDomains
             + options.settings.domainNodes.keys.sorted()
         let ordered = domains.map { $0.lowercased() }
@@ -406,10 +405,11 @@ public enum SingBoxConfigBuilder {
         clashAPIPort: Int,
         clashAPISecret: String
     ) throws -> Data {
-        var outbounds: [[String: Any]] = nodes
+        let usableNodes = nodes.filter { WireGuardHelper.validationError(for: $0) == nil }
+        var outbounds: [[String: Any]] = usableNodes
             .filter { $0.protocolType != .wireguard }
             .map(buildOutbound)
-        let wgNodes = nodes.filter { $0.protocolType == .wireguard }
+        let wgNodes = usableNodes.filter { $0.protocolType == .wireguard }
         let endpoints = wgNodes.map(buildEndpoint)
         outbounds.append([
             "type": "direct",
@@ -609,7 +609,7 @@ public enum SingBoxConfigBuilder {
                 }
                 obj["obfs"] = obfs
             }
-            if let tls = buildTLS(for: node, forceEnabled: true) {
+            if let tls = buildTLS(for: node, forceEnabled: true, allowUTLS: false) {
                 obj["tls"] = tls
             }
 
@@ -618,7 +618,7 @@ public enum SingBoxConfigBuilder {
             obj["uuid"] = node.uuid ?? ""
             if let pw = node.password?.nonEmpty { obj["password"] = pw }
             if let cc = node.congestionControl?.nonEmpty { obj["congestion_control"] = cc }
-            if let tls = buildTLS(for: node, forceEnabled: true) {
+            if let tls = buildTLS(for: node, forceEnabled: true, allowUTLS: false) {
                 obj["tls"] = tls
             }
 
@@ -643,12 +643,12 @@ public enum SingBoxConfigBuilder {
         return obj
     }
 
-    private static func buildTLS(for node: ProxyNode, forceEnabled: Bool = false) -> [String: Any]? {
+    private static func buildTLS(for node: ProxyNode, forceEnabled: Bool = false, allowUTLS: Bool = true) -> [String: Any]? {
         let enabled = forceEnabled || node.tlsMode == .tls || node.tlsMode == .reality
         guard enabled else { return nil }
 
         var tls: [String: Any] = ["enabled": true]
-        if let sni = node.sni?.nonEmpty ?? node.wsHost?.nonEmpty {
+        if let sni = node.sni?.nonEmpty ?? node.wsHost?.nonEmpty ?? node.httpHost?.nonEmpty {
             tls["server_name"] = sni
         } else {
             tls["server_name"] = node.server
@@ -660,7 +660,7 @@ public enum SingBoxConfigBuilder {
             tls["alpn"] = node.alpn
         }
 
-        if node.tlsMode == .reality {
+        if allowUTLS && node.tlsMode == .reality {
             tls["utls"] = [
                 "enabled": true,
                 "fingerprint": node.fingerprint?.nonEmpty ?? "chrome"
@@ -673,7 +673,7 @@ public enum SingBoxConfigBuilder {
                 reality["short_id"] = sid
             }
             tls["reality"] = reality
-        } else if let fp = node.fingerprint?.nonEmpty {
+        } else if allowUTLS, let fp = node.fingerprint?.nonEmpty {
             tls["utls"] = [
                 "enabled": true,
                 "fingerprint": fp

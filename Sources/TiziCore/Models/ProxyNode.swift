@@ -320,14 +320,6 @@ public struct LatencyHistory: Sendable {
     }
 }
 
-public enum LatencyTier: Sendable {
-    case untested
-    case timeout
-    case fast
-    case medium
-    case slow
-}
-
 public struct ProxyNode: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var name: String
@@ -589,6 +581,24 @@ public struct ProxyNode: Codable, Identifiable, Hashable, Sendable {
         inferredRegionFlag?.withDisplayFlags
     }
 
+    private static let regionRules: [([String], String)] = [
+        (["香港", "HONG KONG", "HONGKONG", " HK", "HK-", "HK_", "-HK", "_HK", "HKG"], "🇭🇰"),
+        (["日本", "东京", "東京", "大阪", "JAPAN", "TOKYO", "OSAKA", " JP", "JP-", "JP_", "-JP", "_JP", "NRT", "KIX"], "🇯🇵"),
+        (["新加坡", "SINGAPORE", "狮城", " SG", "SG-", "SG_", "-SG", "_SG", "SIN"], "🇸🇬"),
+        (["美国", "美國", "洛杉矶", "西雅图", "USA", "UNITED STATES", "LOS ANGELES", "SAN JOSE", "SILICON", "SEATTLE", "NEW YORK", " US", "US-", "US_", "-US", "_US", "LAX", "SJC"], "🇺🇸"),
+        (["台湾", "台灣", "臺灣", "台北", "臺北", "TAIWAN", "TAIPEI", " TW", "TW-", "TW_", "-TW", "_TW", "TPE"], "🇹🇼"),
+        (["韩国", "韓國", "首尔", "KOREA", "SEOUL", " KR", "KR-", "KR_", "-KR", "_KR", "ICN"], "🇰🇷"),
+        (["英国", "英國", "伦敦", " GB", "LONDON", " UK", "UK-", "-UK", "GBR"], "🇬🇧"),
+        (["德国", "德國", "GERMANY", "FRANKFURT", " DE", "DE-", "-DE", "FRA"], "🇩🇪"),
+        (["法国", "法國", "FRANCE", "PARIS"], "🇫🇷"),
+        (["荷兰", "荷蘭", "NETHERLANDS", "AMSTERDAM"], "🇳🇱"),
+        (["加拿大", "CANADA", "TORONTO", "VANCOUVER"], "🇨🇦"),
+        (["澳大利亚", "澳洲", "AUSTRALIA", "SYDNEY"], "🇦🇺"),
+        (["俄罗斯", "RUSSIA", "MOSCOW"], "🇷🇺"),
+        (["印度", "INDIA", "MUMBAI"], "🇮🇳"),
+        (["土耳其", "TURKEY", "ISTANBUL"], "🇹🇷")
+    ]
+
     private var inferredRegionFlag: String? {
         let text = displayName
         if let first = text.unicodeScalars.first, (0x1F1E6...0x1F1FF).contains(first.value) {
@@ -596,24 +606,7 @@ public struct ProxyNode: Codable, Identifiable, Hashable, Sendable {
         }
         if text.contains("🇹🇼") { return nil }
         let upper = " " + text.uppercased()
-        let rules: [([String], String)] = [
-            (["香港", "HONG KONG", "HONGKONG", " HK", "HK-", "HK_", "-HK", "_HK", "HKG"], "🇭🇰"),
-            (["日本", "东京", "東京", "大阪", "JAPAN", "TOKYO", "OSAKA", " JP", "JP-", "JP_", "-JP", "_JP", "NRT", "KIX"], "🇯🇵"),
-            (["新加坡", "SINGAPORE", "狮城", " SG", "SG-", "SG_", "-SG", "_SG", "SIN"], "🇸🇬"),
-            (["美国", "美國", "洛杉矶", "西雅图", "USA", "UNITED STATES", "LOS ANGELES", "SAN JOSE", "SILICON", "SEATTLE", "NEW YORK", " US", "US-", "US_", "-US", "_US", "LAX", "SJC"], "🇺🇸"),
-            (["台湾", "台灣", "臺灣", "台北", "臺北", "TAIWAN", "TAIPEI", " TW", "TW-", "TW_", "-TW", "_TW", "TPE"], "🇹🇼"),
-            (["韩国", "韓國", "首尔", "KOREA", "SEOUL", " KR", "KR-", "KR_", "-KR", "_KR", "ICN"], "🇰🇷"),
-            (["英国", "英國", "伦敦", " GB", "LONDON", " UK", "UK-", "-UK", "GBR"], "🇬🇧"),
-            (["德国", "德國", "GERMANY", "FRANKFURT", " DE", "DE-", "-DE", "FRA"], "🇩🇪"),
-            (["法国", "法國", "FRANCE", "PARIS"], "🇫🇷"),
-            (["荷兰", "荷蘭", "NETHERLANDS", "AMSTERDAM"], "🇳🇱"),
-            (["加拿大", "CANADA", "TORONTO", "VANCOUVER"], "🇨🇦"),
-            (["澳大利亚", "澳洲", "AUSTRALIA", "SYDNEY"], "🇦🇺"),
-            (["俄罗斯", "RUSSIA", "MOSCOW"], "🇷🇺"),
-            (["印度", "INDIA", "MUMBAI"], "🇮🇳"),
-            (["土耳其", "TURKEY", "ISTANBUL"], "🇹🇷")
-        ]
-        for (keywords, emoji) in rules {
+        for (keywords, emoji) in Self.regionRules {
             for kw in keywords {
                 if upper.contains(kw) {
                     return emoji
@@ -623,18 +616,44 @@ public struct ProxyNode: Codable, Identifiable, Hashable, Sendable {
         return nil
     }
 
-    public var latencyTier: LatencyTier {
-        guard let ms = latencyMs else { return .untested }
-        if ms < 0 { return .timeout }
-        // Real proxy URLTest includes TCP + TLS/Reality handshake + HTTP 204 (~2-3x RTT)
-        if latencyKind == .realProxy {
-            if ms < 280 { return .fast }
-            if ms < 550 { return .medium }
-            return .slow
-        }
-        if ms < 130 { return .fast }
-        if ms < 280 { return .medium }
-        return .slow
+    public func hasSameOutboundConfig(as other: ProxyNode) -> Bool {
+        id == other.id
+            && protocolType == other.protocolType
+            && server == other.server
+            && port == other.port
+            && uuid?.nonEmpty == other.uuid?.nonEmpty
+            && password?.nonEmpty == other.password?.nonEmpty
+            && username?.nonEmpty == other.username?.nonEmpty
+            && method?.nonEmpty == other.method?.nonEmpty
+            && (alterId ?? 0) == (other.alterId ?? 0)
+            && security?.nonEmpty == other.security?.nonEmpty
+            && flow?.nonEmpty == other.flow?.nonEmpty
+            && transport == other.transport
+            && wsPath?.nonEmpty == other.wsPath?.nonEmpty
+            && wsHost?.nonEmpty == other.wsHost?.nonEmpty
+            && grpcServiceName?.nonEmpty == other.grpcServiceName?.nonEmpty
+            && httpPath?.nonEmpty == other.httpPath?.nonEmpty
+            && httpHost?.nonEmpty == other.httpHost?.nonEmpty
+            && tlsMode == other.tlsMode
+            && sni?.nonEmpty == other.sni?.nonEmpty
+            && alpn == other.alpn
+            && fingerprint?.nonEmpty == other.fingerprint?.nonEmpty
+            && allowInsecure == other.allowInsecure
+            && realityPublicKey?.nonEmpty == other.realityPublicKey?.nonEmpty
+            && realityShortId?.nonEmpty == other.realityShortId?.nonEmpty
+            && obfsType?.nonEmpty == other.obfsType?.nonEmpty
+            && obfsPassword?.nonEmpty == other.obfsPassword?.nonEmpty
+            && upMbps == other.upMbps
+            && downMbps == other.downMbps
+            && congestionControl?.nonEmpty == other.congestionControl?.nonEmpty
+            && wireguardPrivateKey?.nonEmpty == other.wireguardPrivateKey?.nonEmpty
+            && wireguardPublicKey?.nonEmpty == other.wireguardPublicKey?.nonEmpty
+            && wireguardPresharedKey?.nonEmpty == other.wireguardPresharedKey?.nonEmpty
+            && wireguardLocalAddresses == other.wireguardLocalAddresses
+            && wireguardAllowedIPs == other.wireguardAllowedIPs
+            && wireguardMTU == other.wireguardMTU
+            && wireguardReserved == other.wireguardReserved
+            && wireguardKeepalive == other.wireguardKeepalive
     }
 
     public var maskedServer: String {
@@ -781,7 +800,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var domainNodes: [String: UUID] = [:]
 
     public var domainRoutes: [String: DomainRoute] {
-        var routes = domainNodes.mapValues(DomainRoute.node)
+        var routes: [String: DomainRoute] = [:]
+        for (name, id) in domainNodes { routes[name.lowercased()] = .node(id) }
         for name in customProxyDomains { routes[name.lowercased()] = .proxy }
         for name in customDirectDomains { routes[name.lowercased()] = .direct }
         return routes
@@ -960,10 +980,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static func defaultSingBoxPath() -> String {
         AppResources.bundledSingBoxPath ?? ""
     }
-
-    public static func defaultRulesDirectory() -> String {
-        AppResources.bundledRulesDirectory ?? ""
-    }
 }
 
 public struct TrafficSample: Identifiable, Sendable, Equatable {
@@ -1084,10 +1100,11 @@ public struct ExitIPInfo: Sendable, Equatable {
     }
 
     public var flagEmoji: String {
-        let code = countryCode.uppercased()
-        guard code.count == 2 else { return "🌐" }
+        let code = countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let scalars = Array(code.unicodeScalars)
+        guard scalars.count == 2, scalars.allSatisfy({ (65...90).contains($0.value) }) else { return "🌐" }
         var scalarString = ""
-        for scalar in code.unicodeScalars {
+        for scalar in scalars {
             if let flag = UnicodeScalar(127397 + scalar.value) {
                 scalarString.unicodeScalars.append(flag)
             }
@@ -1164,6 +1181,18 @@ public enum Formatters {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+
+    public static func shortTime(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.currentLocale))
+    }
+
+    public static func standardTime(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(L10n.currentLocale))
+    }
+
+    public static func dateTime(_ date: Date, date dateStyle: Date.FormatStyle.DateStyle = .abbreviated, time timeStyle: Date.FormatStyle.TimeStyle = .shortened) -> String {
+        date.formatted(Date.FormatStyle(date: dateStyle, time: timeStyle).locale(L10n.currentLocale))
     }
 }
 

@@ -19,7 +19,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --version)
-      BUILD_ARGS+=("--version" "${2:-}")
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: --version requires a value" >&2
+        exit 1
+      fi
+      BUILD_ARGS+=("--version" "$2")
       shift 2
       ;;
     *)
@@ -110,7 +114,6 @@ if [[ -f "$MOUNT_DIR/.VolumeIcon.icns" ]] && command -v SetFile >/dev/null 2>&1;
   SetFile -c icnC "$MOUNT_DIR/.VolumeIcon.icns" || true
   SetFile -a C "$MOUNT_DIR" || true
 fi
-# Ensure Spotlight doesn't clutter the image
 rm -rf "$MOUNT_DIR/.fseventsd" "$MOUNT_DIR/.Trashes" 2>/dev/null || true
 sync
 detach_dmg "$MOUNT_DIR"
@@ -118,8 +121,7 @@ detach_dmg "$MOUNT_DIR"
 echo "==> Compressing final DMG to $DMG_PATH..."
 hdiutil convert \
   "$TMP_RW_DMG" \
-  -format UDZO \
-  -imagekey zlib-level=9 \
+  -format ULFO \
   -o "$DMG_PATH" >/dev/null
 
 echo "==> Verifying DMG integrity and embedded app signature..."

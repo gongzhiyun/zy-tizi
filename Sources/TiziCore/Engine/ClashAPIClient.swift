@@ -5,6 +5,22 @@ public final class ClashAPIClient: Sendable {
     public let secret: String
     private let session: URLSession
     private let measurementSession: URLSession
+    private let streamSession: URLSession
+
+    private static let dateLock = NSLock()
+    private nonisolated(unsafe) static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private nonisolated(unsafe) static let isoStandard = ISO8601DateFormatter()
+
+    private static func parseISO8601(_ string: String) -> Date? {
+        guard !string.isEmpty else { return nil }
+        return dateLock.withLock {
+            isoFractional.date(from: string) ?? isoStandard.date(from: string)
+        }
+    }
 
     public init(port: Int, secret: String) {
         self.baseURL = URL(string: "http://127.0.0.1:\(port)")!
@@ -14,20 +30,31 @@ public final class ClashAPIClient: Sendable {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 3600
+        config.timeoutIntervalForResource = 30
         // A full latency sweep must not queue health checks or selector updates.
         self.measurementSession = URLSession(configuration: config)
         config.httpMaximumConnectionsPerHost = 10
         self.session = URLSession(configuration: config)
+
+        let streamConfig = URLSessionConfiguration.ephemeral
+        streamConfig.connectionProxyDictionary = [:]
+        streamConfig.timeoutIntervalForRequest = 60
+        streamConfig.timeoutIntervalForResource = 0
+        self.streamSession = URLSession(configuration: streamConfig)
     }
 
     deinit {
         session.invalidateAndCancel()
         measurementSession.invalidateAndCancel()
+        streamSession.invalidateAndCancel()
     }
 
-    private func makeRequest(path: String, method: String = "GET", queryItems: [URLQueryItem]? = nil, body: Data? = nil) -> URLRequest {
-        var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+    private func makeRequest(pathComponents: [String], method: String = "GET", queryItems: [URLQueryItem]? = nil, body: Data? = nil) -> URLRequest {
+        var url = baseURL
+        for component in pathComponents {
+            url.appendPathComponent(component)
+        }
+        var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         comps.queryItems = queryItems
         var req = URLRequest(url: comps.url!)
         req.httpMethod = method
@@ -42,7 +69,7 @@ public final class ClashAPIClient: Sendable {
     }
 
     public func healthCheck() async -> Bool {
-        var req = makeRequest(path: "version")
+        var req = makeRequest(pathComponents: ["version"])
         req.timeoutInterval = 0.8
         do {
             let (_, response) = try await session.data(for: req)
@@ -57,7 +84,7 @@ public final class ClashAPIClient: Sendable {
 
     public func selectNode(tag: String) async throws {
         let body = try JSONSerialization.data(withJSONObject: ["name": tag])
-        let req = makeRequest(path: "proxies/proxy", method: "PUT", body: body)
+        let req = makeRequest(pathComponents: ["proxies", "proxy"], method: "PUT", body: body)
         let (_, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
@@ -65,8 +92,7 @@ public final class ClashAPIClient: Sendable {
     }
 
     public func fetchProxyGroupNow(tag: String) async -> String? {
-        let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
-        let req = makeRequest(path: "proxies/\(encodedTag)")
+        let req = makeRequest(pathComponents: ["proxies", tag])
         do {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
@@ -80,7 +106,7 @@ public final class ClashAPIClient: Sendable {
 
     public func setMode(_ mode: RoutingMode) async throws {
         let body = try JSONSerialization.data(withJSONObject: ["mode": mode.clashModeValue])
-        let req = makeRequest(path: "configs", method: "PATCH", body: body)
+        let req = makeRequest(pathComponents: ["configs"], method: "PATCH", body: body)
         let (_, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
@@ -98,9 +124,8 @@ public final class ClashAPIClient: Sendable {
 
     private func delay(tag: String, url: String, timeoutMs: Int, client: URLSession,
                        requestTimeout: TimeInterval) async -> Int? {
-        let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
         var req = makeRequest(
-            path: "proxies/\(encodedTag)/delay",
+            pathComponents: ["proxies", tag, "delay"],
             queryItems: [
                 URLQueryItem(name: "timeout", value: String(timeoutMs)),
                 URLQueryItem(name: "url", value: url)
@@ -150,7 +175,7 @@ public final class ClashAPIClient: Sendable {
     }
 
     public func fetchConnectionsSnapshot(includeDetails: Bool = true) async -> ConnectionSnapshot? {
-        let req = makeRequest(path: "connections")
+        let req = makeRequest(pathComponents: ["connections"])
         do {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
@@ -163,10 +188,6 @@ public final class ClashAPIClient: Sendable {
 
             let summary = ConnectionSummary(activeCount: rawConns.count, totalUp: totalUp, totalDown: totalDown)
             guard includeDetails else { return ConnectionSnapshot(summary: summary, connections: []) }
-
-            let isoFormatter = ISO8601DateFormatter()
-            isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let fallbackISO = ISO8601DateFormatter()
 
             let items: [ActiveConnectionItem] = rawConns.compactMap { item in
                 guard let id = item["id"] as? String else { return nil }
@@ -183,7 +204,7 @@ public final class ClashAPIClient: Sendable {
                 let upload = (item["upload"] as? NSNumber)?.int64Value ?? 0
                 let download = (item["download"] as? NSNumber)?.int64Value ?? 0
                 let startStr = item["start"] as? String ?? ""
-                let startDate = isoFormatter.date(from: startStr) ?? fallbackISO.date(from: startStr)
+                let startDate = Self.parseISO8601(startStr)
                 let chains = item["chains"] as? [String] ?? []
                 let rule = (item["rule"] as? String)?.nonEmpty ?? ""
 
@@ -212,18 +233,18 @@ public final class ClashAPIClient: Sendable {
     }
 
     public func closeConnection(id: String) async {
-        let req = makeRequest(path: "connections/\(id)", method: "DELETE")
+        let req = makeRequest(pathComponents: ["connections", id], method: "DELETE")
         _ = try? await session.data(for: req)
     }
 
     public func closeAllConnections() async {
-        let req = makeRequest(path: "connections", method: "DELETE")
+        let req = makeRequest(pathComponents: ["connections"], method: "DELETE")
         _ = try? await session.data(for: req)
     }
 
     public func streamTraffic() -> AsyncStream<TrafficSample> {
-        let req = makeRequest(path: "traffic")
-        let session = self.session
+        let req = makeRequest(pathComponents: ["traffic"])
+        let session = self.streamSession
         return AsyncStream { continuation in
             let task = Task {
                 do {

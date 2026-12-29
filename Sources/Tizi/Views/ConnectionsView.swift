@@ -46,11 +46,6 @@ struct ConnectionsView: View {
         let rule: String
     }
 
-    private var scoped: [ActiveConnectionItem] {
-        guard let name = appState.connectionsApp else { return appState.activeConnections }
-        return appState.activeConnections.filter { $0.application == name }
-    }
-
     private var filter: ConnectionFilter {
         ConnectionFilter(rawValue: appState.connectionsFilterRaw) ?? .all
     }
@@ -59,20 +54,28 @@ struct ConnectionsView: View {
         ConnectionSortOrder(rawValue: appState.connectionsSortRaw) ?? .traffic
     }
 
-    private var proxyCount: Int {
-        scoped.filter(\.isProxy).count
+    private func computeScopedAndCounts() -> (scoped: [ActiveConnectionItem], proxy: Int, direct: Int) {
+        let scoped: [ActiveConnectionItem]
+        if let name = appState.connectionsApp {
+            scoped = appState.activeConnections.filter { $0.application == name }
+        } else {
+            scoped = appState.activeConnections
+        }
+        var proxy = 0
+        var direct = 0
+        for item in scoped {
+            if item.isProxy { proxy += 1 }
+            if item.isDirect { direct += 1 }
+        }
+        return (scoped, proxy, direct)
     }
 
-    private var directCount: Int {
-        scoped.filter(\.isDirect).count
-    }
-
-    private var filteredConnections: [ActiveConnectionItem] {
-        var list = scoped
+    private func filterConnections(_ scoped: [ActiveConnectionItem], sorted: Bool) -> [ActiveConnectionItem] {
+        var list: [ActiveConnectionItem]
         switch filter {
-        case .all: break
-        case .proxy: list = list.filter(\.isProxy)
-        case .direct: list = list.filter(\.isDirect)
+        case .all: list = scoped
+        case .proxy: list = scoped.filter(\.isProxy)
+        case .direct: list = scoped.filter(\.isDirect)
         }
         let q = appState.connectionsSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty {
@@ -85,6 +88,7 @@ struct ConnectionsView: View {
                     || appState.exitLabel(for: $0)?.localizedCaseInsensitiveContains(q) == true
             }
         }
+        guard sorted else { return list }
         switch sortOrder {
         case .traffic, .count:
             return list.sorted { a, b in
@@ -106,8 +110,10 @@ struct ConnectionsView: View {
             if !appState.connectionStatus.isConnected {
                 disconnectedState
             } else {
+                let stats = computeScopedAndCounts()
+                let items = filterConnections(stats.scoped, sorted: !appState.connectionsGroupByHost)
                 VStack(spacing: 0) {
-                    scopeBar
+                    scopeBar(total: stats.scoped.count, proxy: stats.proxy, direct: stats.direct)
                     if let app = appState.connectionsApp {
                         HStack {
                             Button {
@@ -124,7 +130,6 @@ struct ConnectionsView: View {
                         .padding(.horizontal, 24).padding(.bottom, 14)
                     }
                     Divider()
-                    let items = filteredConnections
                     if items.isEmpty {
                         emptyConnectionsState
                     } else {
@@ -207,15 +212,15 @@ struct ConnectionsView: View {
 
     // MARK: - Scope Bar
 
-    private var scopeBar: some View {
+    private func scopeBar(total: Int, proxy: Int, direct: Int) -> some View {
         HStack(spacing: 12) {
             Picker(L10n.tr("连接类型"), selection: Binding(
                 get: { filter },
                 set: { appState.connectionsFilterRaw = $0.rawValue }
             )) {
-                Text("\(ConnectionFilter.all.title) \(scoped.count)").tag(ConnectionFilter.all)
-                Text("\(ConnectionFilter.proxy.title) \(proxyCount)").tag(ConnectionFilter.proxy)
-                Text("\(ConnectionFilter.direct.title) \(directCount)").tag(ConnectionFilter.direct)
+                Text("\(ConnectionFilter.all.title) \(total)").tag(ConnectionFilter.all)
+                Text("\(ConnectionFilter.proxy.title) \(proxy)").tag(ConnectionFilter.proxy)
+                Text("\(ConnectionFilter.direct.title) \(direct)").tag(ConnectionFilter.direct)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
@@ -331,7 +336,7 @@ struct ConnectionsView: View {
             .onAppear { selectedGroup = current }
             .onChange(of: current) { selectedGroup = current }
         } else {
-            let peak = max(1, items.map { $0.download + $0.upload }.max() ?? 1)
+            let peak = items.reduce(Int64(1)) { max($0, $1.download + $1.upload) }
             ScrollView {
                 LazyVStack(spacing: 0) { rows(items, peak: peak) }
                     .padding(8)
@@ -378,35 +383,17 @@ struct ConnectionsView: View {
             routeStep(L10n.tr("使用策略"), value: policy, symbol: "square.3.layers.3d")
             routeStep(L10n.tr("实际出口"), value: exit, symbol: "arrow.up.right.circle")
             Divider()
-            if appState.activeRoutingMode != .rule {
-                Button(L10n.tr("切回智能分流以编辑规则")) { appState.setRoutingMode(.rule) }
-            } else if item.canRouteDomain {
-                HStack {
-                    Text(L10n.tr("更改线路")).font(.headline)
-                    Spacer()
-                    if let undo, undo.domain == item.host.lowercased() {
-                        Button(L10n.tr("撤销")) {
-                            appState.updateDomain(undo.domain, route: undo.previous)
-                            self.undo = nil
-                        }.buttonStyle(.link)
-                    }
-                }
-                DomainPicker(host: item.host, undo: $undo)
-                let domain = item.host.lowercased()
-                let affected = appState.activeConnections.filter {
-                    let host = $0.host.lowercased()
-                    return host == domain || host.hasSuffix("." + domain)
-                }.count
-                Text(
-                    L10n.tr(
-                        "该域名和子域名当前有 \(affected) 条连接。新规则将在重连后生效。",
-                        "\(affected) active \(affected == 1 ? "connection" : "connections") for this domain and its subdomains. New rules apply after reconnecting."
-                    )
-                )
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(L10n.tr("仅获取到 IP，无法设置域名规则。")).font(.callout).foregroundStyle(.secondary)
-            }
+            let domain = item.host.lowercased()
+            let affected = item.canRouteDomain ? appState.activeConnections.reduce(0) { acc, conn in
+                let host = conn.host.lowercased()
+                return acc + ((host == domain || host.hasSuffix("." + domain)) ? 1 : 0)
+            } : 0
+            ConnectionRoutingSection(
+                host: item.host,
+                canRouteDomain: item.canRouteDomain,
+                affectedCount: affected,
+                undo: $undo
+            )
             Button(L10n.tr("查看分流规则")) { appState.selectedTabRaw = SidebarTab.rules.rawValue }
                 .buttonStyle(.link)
         }
@@ -546,6 +533,41 @@ struct ConnectionsView: View {
     }
 }
 
+private struct ConnectionRoutingSection: View {
+    @Environment(AppState.self) private var appState
+    let host: String
+    let canRouteDomain: Bool
+    let affectedCount: Int
+    @Binding var undo: DomainChange?
+
+    var body: some View {
+        if appState.activeRoutingMode != .rule {
+            Button(L10n.tr("切回智能分流以编辑规则")) { appState.setRoutingMode(.rule) }
+        } else if canRouteDomain {
+            HStack {
+                Text(L10n.tr("更改线路")).font(.headline)
+                Spacer()
+                if let undo, undo.domain == host.lowercased() {
+                    Button(L10n.tr("撤销")) {
+                        appState.updateDomain(undo.domain, route: undo.previous)
+                        self.undo = nil
+                    }.buttonStyle(.link)
+                }
+            }
+            DomainPicker(host: host, undo: $undo)
+            Text(
+                L10n.tr(
+                    "该域名和子域名当前有 \(affectedCount) 条连接。新规则将在重连后生效。",
+                    "\(affectedCount) active \(affectedCount == 1 ? "connection" : "connections") for this domain and its subdomains. New rules apply after reconnecting."
+                )
+            )
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(L10n.tr("仅获取到 IP，无法设置域名规则。")).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
 // MARK: - Network Diagnosis Sheet
 
 private enum DiagnosisTab: String, CaseIterable, Identifiable {
@@ -565,6 +587,7 @@ struct NetworkDiagnosisView: View {
     @State private var tab: DiagnosisTab = .diagnosis
     @State private var checking = false
     @State private var report = ""
+    @State private var diagnosisTask: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -673,6 +696,9 @@ struct NetworkDiagnosisView: View {
             }
         }
         .onDisappear {
+            diagnosisTask?.cancel()
+            diagnosisTask = nil
+            checking = false
             if appState.isTestingBandwidth { appState.resetBandwidthTest() }
         }
     }
@@ -735,9 +761,13 @@ struct NetworkDiagnosisView: View {
                     .disabled(checking)
                     .onChange(of: address) { _, _ in report = "" }
                 Button(L10n.tr("诊断并选路")) {
+                    diagnosisTask?.cancel()
                     checking = true
-                    Task {
-                        report = await appState.diagnoseWebsite(address)
+                    let target = address
+                    diagnosisTask = Task {
+                        let result = await appState.diagnoseWebsite(target)
+                        guard !Task.isCancelled else { return }
+                        report = result
                         checking = false
                     }
                 }

@@ -39,6 +39,21 @@ public enum ConnectionStatus: Equatable, Sendable {
     }
 }
 
+public struct LogEntry: Identifiable, Equatable, Sendable {
+    public let id: Int
+    public let text: String
+    public let isError: Bool
+    public let isWarning: Bool
+
+    public init(id: Int, text: String) {
+        self.id = id
+        self.text = text
+        let upper = text.uppercased()
+        self.isError = upper.contains("FATAL") || upper.contains("ERROR")
+        self.isWarning = !self.isError && upper.contains("WARN")
+    }
+}
+
 public struct ToastMessage: Identifiable, Equatable, Sendable {
     public let id = UUID()
     public let text: String
@@ -71,10 +86,29 @@ public final class AppState {
                 if !settings.adaptiveRoutingEnabled { adaptiveRouting?.reset() }
                 restartConnectionPolling()
             }
+            if oldValue.mixedPort != settings.mixedPort {
+                refreshMixedPortAvailability()
+            }
         }
     }
 
-    public var connectionStatus: ConnectionStatus = .disconnected
+    public var connectionStatus: ConnectionStatus = .disconnected {
+        didSet {
+            if oldValue != connectionStatus {
+                switch connectionStatus {
+                case .disconnected, .error:
+                    refreshMixedPortAvailability()
+                case .connected:
+                    if runningSettings?.mixedPort == settings.mixedPort {
+                        isMixedPortAvailable = true
+                    }
+                case .connecting, .disconnecting:
+                    break
+                }
+            }
+        }
+    }
+    public private(set) var isMixedPortAvailable: Bool = true
     public var isSystemProxyEnabled: Bool = false
     private(set) var proxyHelperStatus: SMAppService.Status = .notFound
     private(set) var awaitingProxyApproval = false
@@ -87,11 +121,13 @@ public final class AppState {
     public var currentDownSpeed: Int64 = 0
     public var trafficHistory: [TrafficSample] = []
     public var connectionSummary: ConnectionSummary = ConnectionSummary()
+    public private(set) var activeConnectionCount: Int = 0
     public var activeConnections: [ActiveConnectionItem] = []
     private(set) var applicationHistory: [ActivitySnapshot] = []
     @ObservationIgnored private var lastCounters: [String: Int64] = [:]
+    @ObservationIgnored private var knownProcessPaths: [String: String] = [:]
+    @ObservationIgnored private var lastProcessLookup = Date.distantPast
     private(set) var networkInfo: NetworkInterfaceSnapshot = .initial
-    var networkName: String { networkInfo.barTitle }
     private(set) var gatewayDelay: Int?
     private(set) var dnsDelay: Int?
     private(set) var recentDelays: [Int] = []
@@ -112,14 +148,12 @@ public final class AppState {
             if oldValue != selectedTabRaw {
                 if oldValue == SidebarTab.connections.rawValue {
                     connectionsPaused = false
+                    if !activeConnections.isEmpty { activeConnections = [] }
                 }
                 restartConnectionPolling()
                 schedulePanelRefresh()
             }
         }
-    }
-    var showingSubscriptions = false {
-        didSet { schedulePanelRefresh() }
     }
     var searchRequested = false
     var openLogsRequested = false
@@ -197,7 +231,8 @@ public final class AppState {
     public var connectionsPaused = false { didSet { restartConnectionPolling() } }
     public var isUpdatingRules: Bool = false
     public var updatingSubIds: Set<UUID> = []
-    public var logs: [String] = []
+    public var logs: [LogEntry] = []
+    @ObservationIgnored private var nextLogID = 0
     public var toast: ToastMessage?
     public var launchAtLoginEnabled: Bool = false
     public var rulesStatusLabel: String = L10n.tr("应用内置规则")
@@ -210,11 +245,15 @@ public final class AppState {
     private let proxyHelperRevision = 3
     private var proxyHelper: ProxyHelperClient?
     private var approvalTask: Task<Void, Never>?
+    @ObservationIgnored private var helperRefreshTask: Task<Bool, Never>?
+    @ObservationIgnored private var helperRecoveryTask: Task<Void, Never>?
+    @ObservationIgnored private var helperRecoveryID: UUID?
     private let hotkeyManager = GlobalHotkeyManager()
     private var pathMonitor: NWPathMonitor?
     private var lastInterfaceSignature: String?
     private var wakeObserver: NSObjectProtocol?
     private var networkRecoveryTask: Task<Void, Never>?
+    @ObservationIgnored private var networkRecoveryID: UUID?
     private var coreRecoveryTask: Task<Void, Never>?
     private var healthTask: Task<Void, Never>?
     private var routeCheckTask: Task<Void, Never>?
@@ -260,7 +299,13 @@ public final class AppState {
     private var testGeneration = 0
     private var selectingBest = false
     private var backgroundTesting = false
-    private var probeManager: SingBoxProcessManager?
+    @ObservationIgnored private var activeProbes: [ObjectIdentifier: SingBoxProcessManager] = [:]
+    @ObservationIgnored private var lastBackgroundNodesSave = Date.distantPast
+    @ObservationIgnored private var backgroundNodesDirty = false
+    @ObservationIgnored private var trafficLedgerDirty = false
+    @ObservationIgnored private var runtimeServicesStarted = false
+    @ObservationIgnored private var environmentTask: Task<Void, Never>?
+    @ObservationIgnored private var portCheckTask: Task<Void, Never>?
     private var latencyHistory: [UUID: LatencyHistory] = [:]
     private var recoveryFailed = false
     private var subAutoUpdateTask: Task<Void, Never>?
@@ -276,16 +321,19 @@ public final class AppState {
         let loadedSettings = store.loadSettings()
         L10n.setLanguage(loadedSettings.language)
         self.settings = loadedSettings
-        // Persist cleaned standalone settings if legacy paths were migrated away
-        store.saveSettings(loadedSettings)
         self.nodes = store.loadNodes()
         self.subscriptions = store.loadSubscriptions()
         self.trafficLedger = store.loadTrafficLedger()
-        self.environmentInfo = V2RayNImporter.detectEnvironment(
-            singBoxPath: loadedSettings.singBoxPath,
-            rulesDirectory: loadedSettings.rulesDirectory
-        )
+        let resolvedSB = AppResources.resolveSingBoxPath(customOverride: loadedSettings.singBoxPath)
         let ruleInfo = AppResources.activeRulesSourceDescription(customDirectory: loadedSettings.rulesDirectory)
+        self.environmentInfo = LocalEnvironmentInfo(
+            singBoxPath: (!resolvedSB.isEmpty && FileManager.default.isExecutableFile(atPath: resolvedSB)) ? resolvedSB : nil,
+            singBoxVersion: nil,
+            rulesDirectory: ruleInfo.ready ? (loadedSettings.rulesDirectory.nonEmpty ?? AppResources.bundledRulesDirectory ?? AppResources.userRulesDirectory.path) : nil,
+            v2rayNDatabasePath: nil,
+            v2rayNNodeCount: 0,
+            v2rayNSubCount: 0
+        )
         self.rulesStatusLabel = ruleInfo.label
         self.rulesUpdatedAt = ruleInfo.updatedAt
 
@@ -295,23 +343,30 @@ public final class AppState {
         }
         self.launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
 
-        // Wire process manager callbacks
-        self.processManager.onLogLine = { [weak self] line in
+        self.processManager.onLogLines = { [weak self] lines in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.logs.append(line)
-                if line.contains("connection: open connection to "), let id = self.runningSettings?.selectedNodeId,
-                   let current = self.runningNodes[id], line.contains("[\(current.singBoxTag)]") {
-                    let now = Date()
-                    if now.timeIntervalSince(self.lastOutboundError) < 5,
-                       now.timeIntervalSince(self.lastRouteCheck) > 5 {
-                        self.checkRoute(suspectFailure: true)
+                guard let self, !lines.isEmpty else { return }
+                let now = Date()
+                let currentTag: String? = self.runningSettings?.selectedNodeId.flatMap { self.runningNodes[$0]?.singBoxTag }
+                let adaptive = (self.canDiagnoseWebsite && self.lastInterfaceSignature != "") ? self.adaptiveRouting : nil
+                let api = self.clashAPI
+                var newEntries: [LogEntry] = []
+                newEntries.reserveCapacity(lines.count)
+                for line in lines {
+                    self.nextLogID &+= 1
+                    newEntries.append(LogEntry(id: self.nextLogID, text: line))
+                    if let currentTag, line.contains("connection: open connection to "), line.contains("[\(currentTag)]") {
+                        if now.timeIntervalSince(self.lastOutboundError) < 5,
+                           now.timeIntervalSince(self.lastRouteCheck) > 5 {
+                            self.checkRoute(suspectFailure: true)
+                        }
+                        self.lastOutboundError = now
                     }
-                    self.lastOutboundError = now
+                    if let adaptive, let api {
+                        adaptive.observeError(line, api: api)
+                    }
                 }
-                if self.canDiagnoseWebsite, let api = self.clashAPI, self.lastInterfaceSignature != "" {
-                    self.adaptiveRouting?.observeError(line, api: api)
-                }
+                self.logs.append(contentsOf: newEntries)
                 if self.logs.count > 300 {
                     self.logs.removeFirst(self.logs.count - 300)
                 }
@@ -323,24 +378,24 @@ public final class AppState {
                 self.handleUnexpectedCoreExit(code: code)
             }
         }
+    }
 
+    private func startRuntimeServices() {
+        guard !runtimeServicesStarted else { return }
+        runtimeServicesStarted = true
         setupGlobalHotkeys()
         setupResilienceMonitors()
         startBackgroundUpdates()
+        refreshEnvironment()
+        refreshMixedPortAvailability()
     }
 
     public func finishLaunch() async {
+        startRuntimeServices()
         refreshProxyHelper()
         // Replacing an app bundle does not replace a helper already running in launchd.
-        if proxyHelperStatus == .enabled,
-           Bundle.main.bundleURL.deletingLastPathComponent().path == "/Applications",
-           UserDefaults.standard.integer(forKey: "registeredProxyHelperRevision") < proxyHelperRevision {
-            do {
-                try await proxyService.unregister()
-                setUpProxyHelper()
-            } catch {
-                showToast(L10n.tr("辅助服务更新失败，请检查系统后台运行权限"), isError: true)
-            }
+        if needsProxyHelperRefresh {
+            _ = await refreshRegisteredProxyHelper()
         }
         recoveryFailed = !systemProxy.recoverIfNeeded()
         if recoveryFailed {
@@ -462,17 +517,36 @@ public final class AppState {
     private func setupGlobalHotkeys() {
         hotkeyManager.onToggleProxy = { [weak self] in
             guard let self else { return }
-            guard !self.connectionStatus.isConnecting || self.coreRecoveryTask != nil else { return }
-            let wasConnected = self.connectionStatus.isConnected || self.connectionStatus.isConnecting
-            self.toggleConnection()
-            if wasConnected {
+            switch self.connectionStatus {
+            case .disconnecting:
+                return
+            case .connecting where self.coreRecoveryTask == nil:
+                return
+            case .connected, .connecting:
+                let wasTun = self.isTunActive
+                let wasProxy = self.isSystemProxyEnabled
+                self.disconnect()
+                let disconnecting = self.connectionStatus == .disconnecting
+                let subtitle: String
+                if !disconnecting {
+                    subtitle = L10n.tr("系统代理还原失败")
+                } else if wasTun {
+                    subtitle = L10n.tr("TUN 虚拟网卡已关闭")
+                } else if wasProxy {
+                    subtitle = L10n.tr("系统代理已还原")
+                } else {
+                    subtitle = L10n.tr("代理已关闭")
+                }
                 FloatingHUDController.shared.show(
                     symbol: "power",
-                    title: self.isSystemProxyEnabled ? L10n.tr("已保留当前连接") : L10n.tr("Tizi 已断开"),
-                    subtitle: self.isSystemProxyEnabled ? L10n.tr("系统代理还原失败") : L10n.tr("系统代理已还原"),
+                    title: disconnecting ? L10n.tr("Tizi 已断开") : L10n.tr("已保留当前连接"),
+                    subtitle: subtitle,
                     tint: .secondary
                 )
-            } else {
+            case .disconnected, .error:
+                guard self.prepareSelection() else { return }
+                self.connectionStatus = .connecting
+                Task { await self.connectWithSettings(useSystemProxy: self.settings.autoSystemProxy) }
                 FloatingHUDController.shared.show(
                     symbol: "network",
                     title: L10n.tr("Tizi 正在连接"),
@@ -513,7 +587,6 @@ public final class AppState {
         }
 
         // 2. Active interface switch recovery (e.g. Wi-Fi <-> Ethernet / Hotspot)
-        self.networkInfo = NetworkInterfaceInspector.currentSnapshot()
         let monitor = NWPathMonitor()
         let queue = DispatchQueue(label: "com.tizi.netmonitor")
         monitor.pathUpdateHandler = { [weak self] path in
@@ -531,7 +604,9 @@ public final class AppState {
             let sig = path.status == .satisfied ? (interfaces + gateways).sorted().joined(separator: ",") : ""
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.networkInfo = snapshot
+                if self.networkInfo != snapshot {
+                    self.networkInfo = snapshot
+                }
                 let previous = self.lastInterfaceSignature
                 self.lastInterfaceSignature = sig
                 guard sig != previous else { return }
@@ -574,7 +649,8 @@ public final class AppState {
                 fallbackKind: fallbackKind
             )
             await MainActor.run { [weak self] in
-                self?.networkInfo = snapshot
+                guard let self, self.networkInfo != snapshot else { return }
+                self.networkInfo = snapshot
             }
         }
     }
@@ -585,12 +661,14 @@ public final class AppState {
         invalidatePanelLatencies()
         guard connectionStatus.isConnected else { return }
         networkRecoveryTask?.cancel()
+        let recoveryID = UUID()
+        networkRecoveryID = recoveryID
         networkRecoveryTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard let self, !Task.isCancelled, self.lastInterfaceSignature != "", let api = self.clashAPI,
                   await self.checkCore(api) else { return }
             if !self.isTunActive && interfaceChanged && self.selectedNode?.protocolType == .wireguard {
-                await self.reloadCoreAfterNetworkChange()
+                await self.reloadCoreAfterNetworkChange(recoveryID: recoveryID)
                 return
             } else if !self.isTunActive && self.isSystemProxyEnabled {
                 self.setSystemProxy(enabled: true, silent: true)
@@ -630,14 +708,23 @@ public final class AppState {
         return healthy
     }
 
-    private func reloadCoreAfterNetworkChange() async {
+    private func reloadCoreAfterNetworkChange(recoveryID: UUID) async {
         guard let live = runningSettings, !switchingNode, !switchingMode else { return }
-        _ = await replaceCore(with: live, sourceNodes: Array(runningNodes.values),
-                              toast: L10n.tr("网络已切换，代理核心已自动重连"))
+        _ = await replaceCore(
+            with: live,
+            sourceNodes: Array(runningNodes.values),
+            toast: L10n.tr("网络已切换，代理核心已自动重连"),
+            callerRecoveryID: recoveryID
+        )
     }
 
     /// Keep the old listener, proxy snapshot and learned rules intact until sing-box accepts the new configuration.
-    private func replaceCore(with next: AppSettings, sourceNodes: [ProxyNode], toast: String? = nil) async -> Bool {
+    private func replaceCore(
+        with next: AppSettings,
+        sourceNodes: [ProxyNode],
+        toast: String? = nil,
+        callerRecoveryID: UUID? = nil
+    ) async -> Bool {
         guard let api = clashAPI, let previous = runningSettings, !switchingNode, !switchingMode else { return false }
         switchingNode = true
         defer { switchingNode = false }
@@ -677,14 +764,16 @@ public final class AppState {
         let useProxy = previous.tunEnabled ? next.autoSystemProxy : wasSystemProxy
         if !clearSystemProxyBeforeStopping() { return false }
 
-        // A network recovery can itself be the caller.
-        networkRecoveryTask = nil
+        if let callerRecoveryID, callerRecoveryID == networkRecoveryID {
+            networkRecoveryTask = nil
+            networkRecoveryID = nil
+        }
         connectionStatus = .connecting
         endSession()
         await processManager.stopAsync()
         runningSettings = next
         let usable = sourceNodes.filter { WireGuardHelper.validationError(for: $0) == nil }
-        runningNodes = Dictionary(uniqueKeysWithValues: usable.map { ($0.id, $0) })
+        runningNodes = Dictionary(usable.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         nodeChangesPending = nodes.count != runningNodes.count || nodes.contains { !isLoaded($0) }
         ruleUpdatePending = false
         await startCore(settings: next, nodes: sourceNodes, useSystemProxy: useProxy, connectedToastOverride: toast)
@@ -760,10 +849,8 @@ public final class AppState {
             || live.rulesDirectory != settings.rulesDirectory || live.singBoxPath != settings.singBoxPath
     }
 
-    // Metadata such as pin state, name and latency doesn't change a sing-box outbound.
     private func sameOutbound(_ other: ProxyNode, _ node: ProxyNode) -> Bool {
-        (SingBoxConfigBuilder.buildOutbound(for: other) as NSDictionary)
-            .isEqual(to: SingBoxConfigBuilder.buildOutbound(for: node))
+        other.hasSameOutboundConfig(as: node)
     }
 
     private func isLoaded(_ node: ProxyNode) -> Bool {
@@ -781,9 +868,25 @@ public final class AppState {
         return "export https_proxy=http://127.0.0.1:\(p) http_proxy=http://127.0.0.1:\(p) all_proxy=socks5://127.0.0.1:\(p)"
     }
 
-    public var isMixedPortAvailable: Bool {
-        if let runningSettings, runningSettings.mixedPort == settings.mixedPort { return true }
-        return SingBoxProcessManager.isPortAvailable(settings.mixedPort)
+    public func refreshMixedPortAvailability() {
+        let port = settings.mixedPort
+        if runningSettings?.mixedPort == port {
+            if !isMixedPortAvailable { isMixedPortAvailable = true }
+            return
+        }
+        portCheckTask?.cancel()
+        portCheckTask = Task { [weak self] in
+            let available = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: SingBoxProcessManager.isPortAvailable(port))
+                }
+            }
+            guard !Task.isCancelled, let self, self.settings.mixedPort == port else { return }
+            let resolved = (self.runningSettings?.mixedPort == port) || available
+            if self.isMixedPortAvailable != resolved {
+                self.isMixedPortAvailable = resolved
+            }
+        }
     }
 
     // MARK: - Connection Lifecycle
@@ -802,7 +905,10 @@ public final class AppState {
 
     public func applyPendingChanges() {
         guard connectionStatus.isConnected, hasPendingChanges, !switchingNode, !switchingMode else { return }
-        guard isMixedPortAvailable else {
+        let portOK = (runningSettings?.mixedPort == settings.mixedPort)
+            || SingBoxProcessManager.isPortAvailable(settings.mixedPort)
+        if isMixedPortAvailable != portOK { isMixedPortAvailable = portOK }
+        guard portOK else {
             showToast(L10n.tr("端口已被占用，请先更换端口"), symbol: "exclamationmark.triangle", isError: true)
             return
         }
@@ -843,7 +949,7 @@ public final class AppState {
         cancelLatencyTests(silent: true)
         runningSettings = settings
         let usableNodes = nodes.filter { WireGuardHelper.validationError(for: $0) == nil }
-        runningNodes = Dictionary(uniqueKeysWithValues: usableNodes.map { ($0.id, $0) })
+        runningNodes = Dictionary(usableNodes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         await startCore(settings: settings, nodes: nodes, useSystemProxy: useSystemProxy)
     }
 
@@ -859,6 +965,7 @@ public final class AppState {
         currentUpSpeed = 0
         currentDownSpeed = 0
         connectionSummary = ConnectionSummary()
+        activeConnectionCount = 0
 
         let apiPort = SingBoxProcessManager.findAvailablePort(preferred: settings.clashAPIPort)
         let apiSecret = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24)
@@ -973,7 +1080,10 @@ public final class AppState {
         coreUnresponsive = false
         approvalTask?.cancel()
         awaitingProxyApproval = false
+        cancelHelperRecovery()
         networkRecoveryTask?.cancel()
+        networkRecoveryTask = nil
+        networkRecoveryID = nil
         coreRecoveryTask?.cancel()
         coreRecoveryTask = nil
         stopTelemetryStreams()
@@ -983,12 +1093,21 @@ public final class AppState {
         autoSelectTask = nil
         cancelLatencyTests(silent: true)
         resetChecks()
-        store.saveTrafficLedger(trafficLedger)
+        if trafficLedgerDirty {
+            store.saveTrafficLedger(trafficLedger)
+            trafficLedgerDirty = false
+        }
+        if backgroundNodesDirty {
+            store.saveNodes(nodes)
+            backgroundNodesDirty = false
+            lastBackgroundNodesSave = Date()
+        }
         clashAPI = nil
         isTunActive = false
         currentUpSpeed = 0
         currentDownSpeed = 0
         connectionSummary = ConnectionSummary()
+        activeConnectionCount = 0
         activeConnections = []
         connectionsPaused = false
         trafficHistory = []
@@ -1015,6 +1134,9 @@ public final class AppState {
     public func cleanupBeforeQuit() {
         panelRefreshTask?.cancel()
         subAutoUpdateTask?.cancel()
+        environmentTask?.cancel()
+        portCheckTask?.cancel()
+        helperRefreshTask?.cancel()
         pathMonitor?.cancel()
         if let obs = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
@@ -1022,8 +1144,13 @@ public final class AppState {
         }
         hotkeyManager.unregister()
         endSession()
-        probeManager?.stop()
+        let probes = Array(activeProbes.values)
+        activeProbes.removeAll()
+        for probe in probes {
+            probe.stop()
+        }
         processManager.stop()
+        store.flush()
     }
 
     private func handleUnexpectedCoreExit(code: Int32) {
@@ -1400,17 +1527,26 @@ public final class AppState {
     }
 
     private nonisolated static func localDelays(gateway: String?, checkDNS: Bool) async -> (Int?, Int?) {
-        var dns: Int?
+        let dns: Int?
         if checkDNS {
-            var address: UnsafeMutablePointer<addrinfo>?
-            let start = Date()
-            if getaddrinfo("www.baidu.com", nil, nil, &address) == 0 {
-                dns = max(1, Int(Date().timeIntervalSince(start) * 1000))
-                freeaddrinfo(address)
+            dns = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    var address: UnsafeMutablePointer<addrinfo>?
+                    let start = Date()
+                    if getaddrinfo("www.baidu.com", nil, nil, &address) == 0 {
+                        let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                        freeaddrinfo(address)
+                        continuation.resume(returning: ms)
+                    } else {
+                        continuation.resume(returning: nil)
+                    }
+                }
             }
+        } else {
+            dns = nil
         }
-        guard let gateway else { return (nil, dns) }
-        let output = commandOutput("/sbin/ping", ["-n", "-c", "1", "-t", "2", "-W", "1000", gateway])
+        guard !Task.isCancelled, let gateway else { return (nil, dns) }
+        let output = await commandOutput("/sbin/ping", ["-n", "-c", "1", "-t", "2", "-W", "1000", gateway])
         guard let range = output.range(of: "time="),
               let value = output[range.upperBound...].split(separator: " ").first.flatMap({ Double($0) }) else {
             return (nil, dns)
@@ -1421,7 +1557,7 @@ public final class AppState {
     public func togglePin(for node: ProxyNode) {
         guard let idx = nodes.firstIndex(where: { $0.id == node.id }) else { return }
         nodes[idx].isPinned.toggle()
-        store.saveNodes(nodes)
+        store.saveNodesAsync(nodes)
     }
 
     public func removalMessage(for ids: Set<UUID>) -> String {
@@ -1674,10 +1810,134 @@ public final class AppState {
         let status = proxyService.status
         // A bundled daemon can have no background-item record before its first registration.
         if status == .notFound, FileManager.default.fileExists(atPath: Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Library/LaunchDaemons/\(ProxyHelper.serviceID).plist").path) {
+            .appendingPathComponent(ProxyHelper.plistRelativePath).path) {
             return .notRegistered
         }
         return status
+    }
+
+    private var isInstalledInApplications: Bool {
+        Bundle.main.bundleURL.deletingLastPathComponent().path == "/Applications"
+    }
+
+    private var needsProxyHelperRefresh: Bool {
+        guard proxyHelperStatus == .enabled, isInstalledInApplications else {
+            return false
+        }
+        if UserDefaults.standard.integer(forKey: "registeredProxyHelperRevision") < proxyHelperRevision {
+            return true
+        }
+        if let digest = ProxyHelper.bundleFingerprint(),
+           UserDefaults.standard.string(forKey: "registeredProxyHelperDigest") != digest {
+            return true
+        }
+        return false
+    }
+
+    private func recordRegisteredProxyHelper() {
+        UserDefaults.standard.set(proxyHelperRevision, forKey: "registeredProxyHelperRevision")
+        if let digest = ProxyHelper.bundleFingerprint() {
+            UserDefaults.standard.set(digest, forKey: "registeredProxyHelperDigest")
+        }
+    }
+
+    @discardableResult
+    private func refreshRegisteredProxyHelper() async -> Bool {
+        if let existing = helperRefreshTask {
+            return await existing.value
+        }
+        guard !isSystemProxyEnabled else { return false }
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            guard let self else { return false }
+            defer { self.helperRefreshTask = nil }
+            do {
+                try await self.proxyService.unregister()
+                for _ in 0..<10 {
+                    if self.currentProxyHelperStatus == .notRegistered { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                var lastError: Error?
+                // backgroundtaskmanagementd debounces unregister state updates (~0.5s-3s);
+                // polling faster than ~0.5s resets its debounce timer and keeps returning EPERM.
+                let registerDelays: [Duration] = [.milliseconds(1200), .milliseconds(2200), .milliseconds(2500)]
+                for delay in registerDelays {
+                    try? await Task.sleep(for: delay)
+                    guard !Task.isCancelled else { return false }
+                    if self.currentProxyHelperStatus != .notRegistered {
+                        lastError = nil
+                        break
+                    }
+                    do {
+                        try self.proxyService.register()
+                        lastError = nil
+                        break
+                    } catch {
+                        if self.proxyService.status == .requiresApproval {
+                            lastError = nil
+                            break
+                        }
+                        lastError = error
+                        if (error as NSError).code != Int(EPERM) {
+                            break
+                        }
+                    }
+                }
+                if let lastError {
+                    self.showToast(
+                        L10n.tr(
+                            "辅助服务注册失败（\((lastError as NSError).code)），请检查应用位置和签名",
+                            "Helper registration failed (\((lastError as NSError).code)). Check app location and signature."
+                        ),
+                        isError: true
+                    )
+                }
+                self.refreshProxyHelper()
+                if self.proxyHelperStatus == .enabled || self.proxyHelperStatus == .requiresApproval {
+                    self.recordRegisteredProxyHelper()
+                }
+                if self.proxyHelperStatus == .requiresApproval {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+                return self.proxyHelperStatus == .enabled
+            } catch {
+                self.showToast(L10n.tr("辅助服务更新失败，请检查系统后台运行权限"), isError: true)
+                return false
+            }
+        }
+        helperRefreshTask = task
+        return await task.value
+    }
+
+    private func cancelHelperRecovery() {
+        helperRecoveryTask?.cancel()
+        helperRecoveryTask = nil
+        helperRecoveryID = nil
+    }
+
+    private func scheduleHelperRecovery(silent: Bool) {
+        guard helperRecoveryTask == nil else { return }
+        let recoveryID = UUID()
+        helperRecoveryID = recoveryID
+        helperRecoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.helperRecoveryID == recoveryID {
+                    self.helperRecoveryID = nil
+                    self.helperRecoveryTask = nil
+                }
+            }
+            let refreshed = await self.refreshRegisteredProxyHelper()
+            guard !Task.isCancelled,
+                  self.helperRecoveryID == recoveryID,
+                  self.connectionStatus.isConnected,
+                  !self.isTunActive,
+                  !self.isSystemProxyEnabled else { return }
+            if refreshed {
+                self.setSystemProxy(enabled: true, silent: silent, allowHelperRecovery: false)
+            } else if self.proxyHelperStatus == .requiresApproval {
+                self.waitForProxyApproval()
+            }
+        }
     }
 
     func refreshProxyHelper() {
@@ -1708,7 +1968,7 @@ public final class AppState {
         }
         refreshProxyHelper()
         if proxyHelperStatus == .enabled || proxyHelperStatus == .requiresApproval {
-            UserDefaults.standard.set(proxyHelperRevision, forKey: "registeredProxyHelperRevision")
+            recordRegisteredProxyHelper()
         }
         if proxyHelperStatus == .requiresApproval {
             SMAppService.openSystemSettingsLoginItems()
@@ -1735,6 +1995,7 @@ public final class AppState {
         if !enabled {
             approvalTask?.cancel()
             awaitingProxyApproval = false
+            cancelHelperRecovery()
         }
         if connectionStatus.isConnected && !isTunActive && isSystemProxyEnabled != enabled {
             setSystemProxy(enabled: enabled, silent: true)
@@ -1742,6 +2003,10 @@ public final class AppState {
     }
 
     public func setSystemProxy(enabled: Bool, silent: Bool = false) {
+        setSystemProxy(enabled: enabled, silent: silent, allowHelperRecovery: true)
+    }
+
+    private func setSystemProxy(enabled: Bool, silent: Bool, allowHelperRecovery: Bool) {
         if enabled {
             guard connectionStatus.isConnected, !isTunActive else { return }
             if recoveryFailed {
@@ -1753,9 +2018,12 @@ public final class AppState {
             }
             // Keep the owner of the original snapshot for the full connection.
             if !isSystemProxyEnabled {
+                if helperRefreshTask != nil, allowHelperRecovery {
+                    scheduleHelperRecovery(silent: silent)
+                    return
+                }
                 proxyHelperStatus = currentProxyHelperStatus
-                if proxyHelperStatus == .notRegistered,
-                   Bundle.main.bundleURL.deletingLastPathComponent().path == "/Applications" {
+                if proxyHelperStatus == .notRegistered, isInstalledInApplications {
                     setUpProxyHelper()
                 } else if proxyHelperStatus == .requiresApproval && !silent {
                     SMAppService.openSystemSettingsLoginItems()
@@ -1776,14 +2044,24 @@ public final class AppState {
             }
             let targets = systemProxy.discoverTargetServices()
             let services: [String]
+            var helperTransportFailed = false
             if let proxyHelper {
-                services = proxyHelper.enable(port: activeMixedPort, services: targets, bypassDomains: settings.bypassDomains)
+                if let applied = proxyHelper.enable(port: activeMixedPort, services: targets, bypassDomains: settings.bypassDomains) {
+                    services = applied
+                } else {
+                    services = []
+                    helperTransportFailed = true
+                }
             } else {
                 services = systemProxy.enable(port: activeMixedPort, services: targets, bypassDomains: settings.bypassDomains)
             }
             guard !services.isEmpty else {
                 if proxyHelper != nil {
                     if !isSystemProxyEnabled { proxyHelper = nil }
+                    if helperTransportFailed, allowHelperRecovery, !isSystemProxyEnabled, isInstalledInApplications {
+                        scheduleHelperRecovery(silent: silent)
+                        return
+                    }
                     showToast(L10n.tr("辅助服务未能设置系统代理，请检查后台运行权限"), isError: true)
                 } else {
                     if !isSystemProxyEnabled { recoveryFailed = !systemProxy.disable() }
@@ -1791,6 +2069,7 @@ public final class AppState {
                 }
                 return
             }
+            cancelHelperRecovery()
             activeProxyServices = services
             isSystemProxyEnabled = true
             if !silent {
@@ -1798,6 +2077,7 @@ public final class AppState {
                 showToast(L10n.tr("已开启系统代理（\(svcText)）", "System Proxy enabled (\(svcText))"))
             }
         } else {
+            cancelHelperRecovery()
             guard proxyHelper?.disable() ?? systemProxy.disable() else {
                 showToast(L10n.tr("还原系统代理失败，请检查网络设置"), symbol: "exclamationmark.triangle.fill", isError: true)
                 return
@@ -1816,11 +2096,11 @@ public final class AppState {
     private var refreshingPanel: Bool { backgroundTesting && !selectingBest }
 
     private var showingNodeList: Bool {
-        mainWindowVisible && !showingSubscriptions && selectedTabRaw == SidebarTab.nodes.rawValue
+        mainWindowVisible && selectedTabRaw == SidebarTab.nodes.rawValue
     }
 
     private var showingOverview: Bool {
-        mainWindowVisible && !showingSubscriptions && selectedTabRaw == SidebarTab.overview.rawValue
+        mainWindowVisible && selectedTabRaw == SidebarTab.overview.rawValue
     }
 
     private var shouldRefreshPanel: Bool {
@@ -1848,8 +2128,8 @@ public final class AppState {
         panelRefreshTask = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             while !Task.isCancelled {
-                if let testing = self?.bandwidthTask ?? self?.latencyTask {
-                    await testing.value
+                if self?.bandwidthTask != nil || self?.latencyTask != nil {
+                    try? await Task.sleep(for: .seconds(1))
                     continue
                 }
                 guard let interval = self?.refreshDueLatencies() else { return }
@@ -1921,12 +2201,34 @@ public final class AppState {
         guard let task = latencyTask else { return }
         task.cancel()
         testGeneration += 1
-        finishTests()
+        let probes = Array(activeProbes.values)
+        activeProbes.removeAll()
+        if !probes.isEmpty {
+            Task {
+                for probe in probes {
+                    await probe.stopAsync()
+                }
+            }
+        }
+        finishTests(wasBackground: backgroundTesting)
         if !silent { showToast(L10n.tr("已停止测速，保留已完成的结果"), symbol: "stop.circle") }
     }
 
-    private func finishTests() {
-        if testProgress > 0 && (!backgroundTesting || testProgress == testTotal) { store.saveNodes(nodes) }
+    private func finishTests(wasBackground: Bool) {
+        if testProgress > 0 {
+            if !wasBackground {
+                store.saveNodesAsync(nodes)
+                backgroundNodesDirty = false
+                lastBackgroundNodesSave = Date()
+            } else if testProgress == testTotal {
+                backgroundNodesDirty = true
+                if Date().timeIntervalSince(lastBackgroundNodesSave) >= 300 {
+                    store.saveNodesAsync(nodes)
+                    backgroundNodesDirty = false
+                    lastBackgroundNodesSave = Date()
+                }
+            }
+        }
         testingNodeIds.removeAll()
         isTestingAll = false
         latencyTask = nil
@@ -1960,11 +2262,20 @@ public final class AppState {
 
         latencyTask = Task {
             guard !Task.isCancelled else { return }
-            defer {
-                if generation == testGeneration { finishTests() }
-            }
             let probe = extra.isEmpty ? nil : SingBoxProcessManager()
-            probeManager = probe
+            let probeKey = probe.map(ObjectIdentifier.init)
+            if let probe, let probeKey {
+                activeProbes[probeKey] = probe
+            }
+            defer {
+                if let probe, let probeKey {
+                    let removed = activeProbes.removeValue(forKey: probeKey)
+                    if removed != nil {
+                        Task { await probe.stopAsync() }
+                    }
+                }
+                if generation == testGeneration { finishTests(wasBackground: background) }
+            }
             let temporary: ClashAPIClient?
             do {
                 temporary = try await probe?.startProbe(
@@ -1974,9 +2285,11 @@ public final class AppState {
                     dnsProxyPort: dnsProxyPort
                 )
             } catch {
-                await probe?.stopAsync()
+                if let probe, let probeKey {
+                    activeProbes.removeValue(forKey: probeKey)
+                    await probe.stopAsync()
+                }
                 guard !Task.isCancelled else { return }
-                probeManager = nil
                 if !background {
                     showToast(L10n.tr("独立测速启动失败，请检查节点配置"), symbol: "exclamationmark.triangle", isError: true)
                 }
@@ -1992,6 +2305,9 @@ public final class AppState {
             }
             typealias Result = (node: ProxyNode, ms: Int?, retried: Bool)
             var batch: [UUID: Result] = [:]
+            var pendingForeground: [UUID: Result] = [:]
+            var pendingProgress = 0
+            var lastForegroundFlush = Date.distantPast
             var reachableByID: [UUID: ProxyNode] = [:]
             @MainActor func apply(_ current: ProxyNode, ms: Int?, at date: Date) -> ProxyNode {
                 var node = current
@@ -1999,6 +2315,30 @@ public final class AppState {
                 node.latencyKind = .realProxy
                 node.lastTestedAt = date
                 return node
+            }
+            @MainActor func flushForeground(force: Bool = false) {
+                guard !background else { return }
+                let now = Date()
+                guard force || now.timeIntervalSince(lastForegroundFlush) >= 0.12 else { return }
+                lastForegroundFlush = now
+                if pendingProgress > 0 {
+                    testProgress += pendingProgress
+                    pendingProgress = 0
+                }
+                guard !pendingForeground.isEmpty else { return }
+                let updates = pendingForeground
+                pendingForeground.removeAll(keepingCapacity: true)
+                testingNodeIds.subtract(updates.keys)
+                var updatedNodes = nodes
+                var modified = false
+                for idx in updatedNodes.indices {
+                    let id = updatedNodes[idx].id
+                    if let result = updates[id], sameOutbound(updatedNodes[idx], result.node) {
+                        updatedNodes[idx] = apply(updatedNodes[idx], ms: result.ms, at: now)
+                        modified = true
+                    }
+                }
+                if modified { nodes = updatedNodes }
             }
             @MainActor func record(_ result: Result) {
                 guard let current = nodes.first(where: { $0.id == result.node.id }),
@@ -2030,26 +2370,23 @@ public final class AppState {
                 for _ in 0..<min(6, targets.count) { enqueueNext() }
                 for await result in group {
                     guard !Task.isCancelled else { break }
-                    testProgress += 1
                     enqueueNext()
                     record(result)
                     if result.node.id == retryID, result.ms == nil {
                         checkRoute(suspectFailure: true)
                     }
                     if background {
+                        testProgress += 1
                         batch[result.node.id] = result
                     } else {
-                        testingNodeIds.remove(result.node.id)
-                        if let idx = nodes.firstIndex(where: { $0.id == result.node.id }),
-                           sameOutbound(nodes[idx], result.node) {
-                            nodes[idx] = apply(nodes[idx], ms: result.ms, at: Date())
-                        }
+                        pendingProgress += 1
+                        pendingForeground[result.node.id] = result
+                        flushForeground()
                     }
                 }
             }
+            flushForeground(force: true)
             if selectBest, !Task.isCancelled {
-                // Confirm top cold-start candidates with a second probe so a single-sample fluke
-                // does not trigger unnecessary switches or pick an unstable node.
                 let confirmTargets = LatencyHistory.confirmationTargets(
                     from: Array(reachableByID.values),
                     history: latencyHistory,
@@ -2070,19 +2407,21 @@ public final class AppState {
                             record(result)
                             if background {
                                 batch[result.node.id] = result
-                            } else if let idx = nodes.firstIndex(where: { $0.id == result.node.id }),
-                                      sameOutbound(nodes[idx], result.node) {
-                                nodes[idx] = apply(nodes[idx], ms: result.ms, at: Date())
+                            } else {
+                                pendingForeground[result.node.id] = result
+                                flushForeground()
                             }
                         }
                     }
+                    flushForeground(force: true)
                 }
             }
-            await probe?.stopAsync()
+            if let probe, let probeKey {
+                activeProbes.removeValue(forKey: probeKey)
+                await probe.stopAsync()
+            }
             guard !Task.isCancelled else { return }
-            probeManager = nil
-            if background {
-                // Publish a single snapshot so latency-sorted cards move only once.
+            if background && !batch.isEmpty {
                 let date = Date()
                 nodes = nodes.map { node in
                     guard let result = batch[node.id], sameOutbound(node, result.node) else { return node }
@@ -2106,7 +2445,7 @@ public final class AppState {
 
     private func chooseBest(_ measured: [ProxyNode]) async {
         guard canAutoSwitch, let api = clashAPI else { return }
-        let saved = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let saved = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let reachable = measured.filter { item in
             guard let current = saved[item.id] else { return false }
             return sameOutbound(current, item) && (!nodeChangesPending || isLoaded(current))
@@ -2198,9 +2537,14 @@ public final class AppState {
             ),
             symbol: "arrow.triangle.2.circlepath"
         )
-        Task {
-            for sub in toFetch {
-                await updateSubscription(sub)
+        Task { [weak self] in
+            guard let self else { return }
+            await withTaskGroup(of: Void.self) { group in
+                for sub in toFetch {
+                    group.addTask {
+                        await self.updateSubscription(sub)
+                    }
+                }
             }
         }
     }
@@ -2445,6 +2789,9 @@ public final class AppState {
             // Replace existing nodes belonging to this subscription
             let previousIDs = Set(nodes.filter { $0.subscriptionId == sub.id }.map(\.id))
             let updatedIDs = Set(mergedFetched.map(\.id))
+            for removedID in previousIDs.subtracting(updatedIDs) {
+                latencyHistory[removedID] = nil
+            }
             nodes.removeAll { $0.subscriptionId == sub.id }
             nodes.append(contentsOf: mergedFetched)
 
@@ -2493,9 +2840,14 @@ public final class AppState {
     public func updateAllSubscriptions() {
         let enabledSubs = subscriptions.filter(\.isEnabled)
         guard !enabledSubs.isEmpty else { return }
-        Task {
-            for sub in enabledSubs {
-                await updateSubscription(sub)
+        Task { [weak self] in
+            guard let self else { return }
+            await withTaskGroup(of: Void.self) { group in
+                for sub in enabledSubs {
+                    group.addTask {
+                        await self.updateSubscription(sub)
+                    }
+                }
             }
         }
     }
@@ -2516,27 +2868,36 @@ public final class AppState {
     // MARK: - Settings & Environment
 
     public func saveSettings() {
-        store.saveSettings(settings)
+        store.saveSettingsAsync(settings)
     }
 
     public func saveNodes() {
         nodeChangesPending = runningSettings != nil
             && (nodes.count != runningNodes.count || nodes.contains { !isLoaded($0) })
-        store.saveNodes(nodes)
+        backgroundNodesDirty = false
+        lastBackgroundNodesSave = Date()
+        store.saveNodesAsync(nodes)
     }
 
     public func saveSubscriptions() {
-        store.saveSubscriptions(subscriptions)
+        store.saveSubscriptionsAsync(subscriptions)
     }
 
     public func refreshEnvironment() {
-        environmentInfo = V2RayNImporter.detectEnvironment(
-            singBoxPath: settings.singBoxPath,
-            rulesDirectory: settings.rulesDirectory
-        )
-        let ruleInfo = AppResources.activeRulesSourceDescription(customDirectory: settings.rulesDirectory)
+        let singBoxPath = settings.singBoxPath
+        let rulesDir = settings.rulesDirectory
+        let ruleInfo = AppResources.activeRulesSourceDescription(customDirectory: rulesDir)
         rulesStatusLabel = ruleInfo.label
         rulesUpdatedAt = ruleInfo.updatedAt
+        environmentTask?.cancel()
+        environmentTask = Task { [weak self] in
+            let info = await V2RayNImporter.detectEnvironmentAsync(
+                singBoxPath: singBoxPath,
+                rulesDirectory: rulesDir
+            )
+            guard !Task.isCancelled, let self else { return }
+            self.environmentInfo = info
+        }
     }
 
     private func updateRulesIfDue() {
@@ -2644,22 +3005,34 @@ public final class AppState {
                 for await sample in api.streamTraffic() {
                     guard let self, !Task.isCancelled, self.clashAPI === api else { return }
                     retryDelay = 1
-                    self.currentUpSpeed = sample.upBytesPerSec
-                    self.currentDownSpeed = sample.downBytesPerSec
+                    if self.currentUpSpeed != sample.upBytesPerSec {
+                        self.currentUpSpeed = sample.upBytesPerSec
+                    }
+                    if self.currentDownSpeed != sample.downBytesPerSec {
+                        self.currentDownSpeed = sample.downBytesPerSec
+                    }
                     self.trafficHistory.append(sample)
-                    if self.trafficHistory.count > self.maxHistoryPoints {
+                    if self.trafficHistory.count > self.maxHistoryPoints + 256 {
                         self.trafficHistory.removeFirst(self.trafficHistory.count - self.maxHistoryPoints)
                     }
-                    self.trafficLedger.add(upBytes: sample.upBytesPerSec, downBytes: sample.downBytesPerSec)
+                    if sample.upBytesPerSec > 0 || sample.downBytesPerSec > 0 {
+                        self.trafficLedger.add(upBytes: sample.upBytesPerSec, downBytes: sample.downBytesPerSec)
+                        self.trafficLedgerDirty = true
+                    }
                     self.ledgerSampleTicks += 1
                     if self.ledgerSampleTicks >= 15 {
                         self.ledgerSampleTicks = 0
-                        self.store.saveTrafficLedger(self.trafficLedger)
+                        if self.trafficLedgerDirty {
+                            self.trafficLedgerDirty = false
+                            self.store.saveTrafficLedgerAsync(self.trafficLedger)
+                        }
                     }
                 }
                 guard !Task.isCancelled, self?.clashAPI === api else { return }
-                self?.currentUpSpeed = 0
-                self?.currentDownSpeed = 0
+                if let self {
+                    if self.currentUpSpeed != 0 { self.currentUpSpeed = 0 }
+                    if self.currentDownSpeed != 0 { self.currentDownSpeed = 0 }
+                }
                 try? await Task.sleep(for: .seconds(retryDelay))
                 retryDelay = min(30, retryDelay * 2)
             }
@@ -2673,7 +3046,8 @@ public final class AppState {
         let adaptive = canDiagnoseWebsite ? adaptiveRouting : nil
         let measure = isAutoSelectRunning && activeRoutingMode != .direct
         guard let api = clashAPI else { return }
-        let detail = display && (showingOverview || selectedTabRaw == "connections" || selectedTabRaw == "rules")
+        let showingConnections = selectedTabRaw == SidebarTab.connections.rawValue
+        let detail = display && (showingOverview || showingConnections)
         let port = activeMixedPort
         connectionsTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -2692,30 +3066,60 @@ public final class AppState {
                         }.max()
                         if let peak { self.latencyHistory[id, default: LatencyHistory()].recordDownload(mbps: peak) }
                     }
-                    if display { self.connectionSummary = snapshot.summary }
-                    var items = snapshot.connections
-                    let known = Dictionary(uniqueKeysWithValues: self.activeConnections.map { ($0.id, $0.processPath) })
-                    let needsLookup = detail && items.contains {
-                        $0.processPath.isEmpty && $0.sourcePort != nil && known[$0.id] == nil
-                    }
-                    let processes = needsLookup ? await Self.localProcesses(port: port) : [:]
-                    guard !Task.isCancelled, self.clashAPI === api else { return }
-                    for i in items.indices where items[i].processPath.isEmpty {
-                        if let path = known[items[i].id], !path.isEmpty {
-                            items[i].processPath = path
-                        } else if let source = items[i].sourcePort, let path = processes[source] {
-                            items[i].processPath = path
+                    if display {
+                        if self.connectionSummary != snapshot.summary {
+                            self.connectionSummary = snapshot.summary
+                        }
+                        if self.activeConnectionCount != snapshot.summary.activeCount {
+                            self.activeConnectionCount = snapshot.summary.activeCount
                         }
                     }
-                    if detail { self.activeConnections = items }
+                    var items = snapshot.connections
+                    let now = Date()
+                    let needsLookup = detail
+                        && now.timeIntervalSince(self.lastProcessLookup) >= 2.5
+                        && items.contains {
+                            $0.processPath.isEmpty && $0.sourcePort != nil && self.knownProcessPaths[$0.id] == nil
+                        }
+                    let processes: [Int: String]
+                    if needsLookup {
+                        self.lastProcessLookup = now
+                        processes = await Self.localProcesses(port: port)
+                    } else {
+                        processes = [:]
+                    }
+                    guard !Task.isCancelled, self.clashAPI === api else { return }
+                    var nextKnown: [String: String] = [:]
+                    nextKnown.reserveCapacity(items.count)
+                    for i in items.indices {
+                        if items[i].processPath.isEmpty {
+                            if let path = self.knownProcessPaths[items[i].id], !path.isEmpty {
+                                items[i].processPath = path
+                            } else if let source = items[i].sourcePort, let path = processes[source] {
+                                items[i].processPath = path
+                            }
+                        }
+                        if !items[i].processPath.isEmpty {
+                            nextKnown[items[i].id] = items[i].processPath
+                        }
+                    }
+                    self.knownProcessPaths = nextKnown
+                    if display && showingConnections { self.activeConnections = items }
                     let sample = ActivitySnapshot(items: items, previous: self.lastCounters,
                                                   since: self.applicationHistory.last?.timestamp, now: Date())
-                    self.lastCounters = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.upload + $0.download) })
-                    self.trafficLedger.recordRoutes(proxy: sample.proxyBytes, direct: sample.directBytes, on: sample.timestamp)
+                    self.lastCounters = Dictionary(items.map { ($0.id, $0.upload + $0.download) }, uniquingKeysWith: { _, latest in latest })
+                    if sample.proxyBytes > 0 || sample.directBytes > 0 {
+                        self.trafficLedger.recordRoutes(proxy: sample.proxyBytes, direct: sample.directBytes, on: sample.timestamp)
+                        self.trafficLedgerDirty = true
+                    }
                     self.applicationHistory.append(sample)
-                    let cutoff = sample.timestamp.addingTimeInterval(-3600)
-                    while let first = self.applicationHistory.first, first.timestamp < cutoff {
-                        self.applicationHistory.removeFirst()
+                    if self.applicationHistory.count > self.maxHistoryPoints + 256 {
+                        let cutoff = sample.timestamp.addingTimeInterval(-3600)
+                        if let keepFrom = self.applicationHistory.firstIndex(where: { $0.timestamp >= cutoff }) {
+                            if keepFrom > 0 { self.applicationHistory.removeFirst(keepFrom) }
+                        } else {
+                            self.applicationHistory.removeAll(keepingCapacity: true)
+                        }
                     }
                 }
                 try? await Task.sleep(for: .milliseconds(detail ? 1000 : 5000))
@@ -2725,7 +3129,7 @@ public final class AppState {
 
     // Some macOS versions leave processPath empty on loopback HTTP/SOCKS connections.
     private nonisolated static func localProcesses(port: Int) async -> [Int: String] {
-        let data = commandOutput("/usr/sbin/lsof", ["-nP", "-iTCP@127.0.0.1:\(port)", "-sTCP:ESTABLISHED", "-Fpcn"])
+        let data = await commandOutput("/usr/sbin/lsof", ["-nP", "-iTCP@127.0.0.1:\(port)", "-sTCP:ESTABLISHED", "-Fpcn"])
         var owners: [Int: String] = [:]
         var path = [UInt8](repeating: 0, count: 4096)
         var pid: Int32?
@@ -2749,22 +3153,78 @@ public final class AppState {
         return owners
     }
 
-    private nonisolated static func commandOutput(_ path: String, _ arguments: [String]) -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return "" }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+    private final class SubprocessCancellationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        func register(_ proc: Process) -> Bool {
+            lock.withLock {
+                if cancelled { return false }
+                process = proc
+                return true
+            }
+        }
+
+        func clear() {
+            lock.withLock { process = nil }
+        }
+
+        func cancel() {
+            let target = lock.withLock { () -> Process? in
+                cancelled = true
+                return process
+            }
+            if let target, target.isRunning {
+                target.terminate()
+            }
+        }
+    }
+
+    private nonisolated static func commandOutput(_ path: String, _ arguments: [String]) async -> String {
+        let box = SubprocessCancellationBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    if Task.isCancelled {
+                        continuation.resume(returning: "")
+                        return
+                    }
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: path)
+                    process.arguments = arguments
+                    let output = Pipe()
+                    process.standardOutput = output
+                    process.standardError = FileHandle.nullDevice
+                    guard box.register(process) else {
+                        continuation.resume(returning: "")
+                        return
+                    }
+                    defer {
+                        box.clear()
+                        if process.isRunning { process.terminate() }
+                    }
+                    do {
+                        try process.run()
+                    } catch {
+                        continuation.resume(returning: "")
+                        return
+                    }
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    continuation.resume(returning: String(decoding: data, as: UTF8.self))
+                }
+            }
+        } onCancel: {
+            box.cancel()
+        }
     }
 
     private func stopTelemetryStreams() {
         applicationHistory = []
         lastCounters = [:]
+        knownProcessPaths = [:]
+        lastProcessLookup = .distantPast
         trafficTask?.cancel()
         trafficTask = nil
         connectionsTask?.cancel()

@@ -58,21 +58,12 @@ public enum SubscriptionFetcher {
         var lastError: Error = SubscriptionFetchError.emptyNodes
 
         for proxyPort in proxyCandidates {
-            let config = URLSessionConfiguration.ephemeral
-            config.timeoutIntervalForRequest = 15
-            config.timeoutIntervalForResource = 30
-            if let port = proxyPort {
-                config.connectionProxyDictionary = [
-                    kCFNetworkProxiesHTTPEnable as String: true,
-                    kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
-                    kCFNetworkProxiesHTTPPort as String: port,
-                    kCFNetworkProxiesHTTPSEnable as String: true,
-                    kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
-                    kCFNetworkProxiesHTTPSPort as String: port
-                ]
-            } else {
-                config.connectionProxyDictionary = [:]
-            }
+            let config = URLSessionConfiguration.tiziEphemeral(
+                proxyPort: proxyPort,
+                directWhenNil: true,
+                requestTimeout: 15,
+                resourceTimeout: 30
+            )
             let session = URLSession(configuration: config)
             defer { session.invalidateAndCancel() }
 
@@ -109,6 +100,9 @@ public enum SubscriptionFetcher {
                     }
                     lastError = SubscriptionFetchError.emptyNodes
                 } catch {
+                    if Task.isCancelled || error is CancellationError {
+                        throw error
+                    }
                     lastError = error
                     transportFailed = true
                     break
@@ -139,6 +133,8 @@ public enum SubscriptionFetcher {
         }
 
         if let disposition = response.value(forHTTPHeaderField: "content-disposition") {
+            var starName: String?
+            var plainName: String?
             for part in disposition.split(separator: ";") {
                 let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
                 let lower = trimmed.lowercased()
@@ -148,12 +144,15 @@ public enum SubscriptionFetcher {
                         value = String(value[range.upperBound...])
                     }
                     let decoded = value.removingPercentEncoding ?? value
-                    if let cleaned = cleanFilenameTitle(decoded) { return cleaned }
-                } else if lower.hasPrefix("filename=") {
+                    if let cleaned = cleanFilenameTitle(decoded) { starName = cleaned }
+                } else if lower.hasPrefix("filename="), plainName == nil {
                     let value = String(trimmed.dropFirst("filename=".count)).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
                     let decoded = value.removingPercentEncoding ?? value
-                    if let cleaned = cleanFilenameTitle(decoded) { return cleaned }
+                    if let cleaned = cleanFilenameTitle(decoded) { plainName = cleaned }
                 }
+            }
+            if let resolved = starName ?? plainName {
+                return resolved
             }
         }
         return nil
@@ -181,7 +180,14 @@ public enum SubscriptionFetcher {
             let kv = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             guard kv.count == 2 else { continue }
             let key = kv[0].lowercased()
-            let val = Int64(Double(kv[1]) ?? -1)
+            let val: Int64
+            if let exact = Int64(kv[1]) {
+                val = exact
+            } else if let dbl = Double(kv[1]), dbl.isFinite, dbl >= 0, dbl < Double(Int64.max) {
+                val = Int64(dbl)
+            } else {
+                continue
+            }
             guard val >= 0 else { continue }
             matchedAny = true
             switch key {

@@ -39,10 +39,28 @@ public final class SingBoxProcessManager: @unchecked Sendable {
     private var elevatedLogURL: URL?
     private var elevatedMonitorTask: Task<Void, Never>?
     private var logLines: [String] = []
+    private var logByteBuffer = Data()
     private let maxLogLines = 300
+    private var _onLogLine: (@Sendable (String) -> Void)?
+    private var _onLogLines: (@Sendable ([String]) -> Void)?
+    private var _onUnexpectedExit: (@Sendable (Int32) -> Void)?
 
-    public var onLogLine: (@Sendable (String) -> Void)?
-    public var onUnexpectedExit: (@Sendable (Int32) -> Void)?
+    private static let ansiRegex = try! NSRegularExpression(pattern: "\u{1B}\\[[0-9;]*[a-zA-Z]")
+
+    public var onLogLine: (@Sendable (String) -> Void)? {
+        get { lock.withLock { _onLogLine } }
+        set { lock.withLock { _onLogLine = newValue } }
+    }
+
+    public var onLogLines: (@Sendable ([String]) -> Void)? {
+        get { lock.withLock { _onLogLines } }
+        set { lock.withLock { _onLogLines = newValue } }
+    }
+
+    public var onUnexpectedExit: (@Sendable (Int32) -> Void)? {
+        get { lock.withLock { _onUnexpectedExit } }
+        set { lock.withLock { _onUnexpectedExit = newValue } }
+    }
 
     public init() {}
 
@@ -58,10 +76,6 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         }
     }
 
-    public var isElevatedMode: Bool {
-        lock.withLock { elevatedLockURL != nil }
-    }
-
     public func recentLogs() -> [String] {
         lock.lock()
         defer { lock.unlock() }
@@ -71,10 +85,12 @@ public final class SingBoxProcessManager: @unchecked Sendable {
     public func clearLogs() {
         lock.lock()
         logLines.removeAll()
+        logByteBuffer.removeAll(keepingCapacity: false)
         lock.unlock()
     }
 
     public static func isPortAvailable(_ port: Int) -> Bool {
+        guard (1...65535).contains(port) else { return false }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
@@ -97,37 +113,141 @@ public final class SingBoxProcessManager: @unchecked Sendable {
     }
 
     public static func findAvailablePort(preferred: Int) -> Int {
-        if isPortAvailable(preferred) {
-            return preferred
+        let clamped = min(max(preferred, 1024), 65535)
+        if isPortAvailable(clamped) {
+            return clamped
         }
-        for candidate in (preferred + 1)...(preferred + 50) {
-            if isPortAvailable(candidate) {
+        let upper = min(clamped + 50, 65535)
+        if clamped < upper {
+            for candidate in (clamped + 1)...upper where isPortAvailable(candidate) {
                 return candidate
             }
         }
-        return preferred
+        if let ephemeral = allocateEphemeralPort() {
+            return ephemeral
+        }
+        return clamped
+    }
+
+    private static func allocateEphemeralPort() -> Int? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else { return nil }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let got = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &len)
+            }
+        }
+        guard got == 0 else { return nil }
+        let port = Int(UInt16(bigEndian: addr.sin_port))
+        return (1...65535).contains(port) ? port : nil
+    }
+
+    private final class CancellableProcessBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        func set(_ proc: Process?) -> Bool {
+            lock.withLock {
+                if cancelled {
+                    proc?.terminate()
+                    return false
+                }
+                process = proc
+                return true
+            }
+        }
+
+        func clear() {
+            lock.withLock { process = nil }
+        }
+
+        func cancel() {
+            let proc = lock.withLock { () -> Process? in
+                cancelled = true
+                return process
+            }
+            if let proc, proc.isRunning {
+                proc.terminate()
+            }
+        }
     }
 
     /// Validate a replacement without overwriting the running config or binding its ports.
     public static func check(_ options: SingBoxConfigBuilder.BuildOptions) async throws {
         let data = try SingBoxConfigBuilder.buildJSONData(options: options, appManagedSelection: true)
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: options.settings.effectiveSingBoxPath)
-        proc.arguments = ["check", "--disable-color", "-c", "stdin"]
-        let input = Pipe()
-        let errors = Pipe()
-        proc.standardInput = input
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = errors
-        try proc.run()
-        defer { if proc.isRunning { proc.terminate() } }
-        try input.fileHandleForWriting.write(contentsOf: data)
-        try input.fileHandleForWriting.close()
-        let output = errors.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else {
-            let detail = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw SingBoxConfigError.invalidNodeConfiguration(detail.nonEmpty ?? L10n.tr("代理配置校验失败"))
+        let binaryPath = options.settings.effectiveSingBoxPath
+        let processBox = CancellableProcessBox()
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: binaryPath)
+                    proc.arguments = ["check", "--disable-color", "-c", "stdin"]
+                    let input = Pipe()
+                    let errors = Pipe()
+                    proc.standardInput = input
+                    proc.standardOutput = FileHandle.nullDevice
+                    proc.standardError = errors
+
+                    guard processBox.set(proc) else {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    defer {
+                        processBox.clear()
+                        if proc.isRunning { proc.terminate() }
+                    }
+
+                    do {
+                        try proc.run()
+                        let writeGroup = DispatchGroup()
+                        writeGroup.enter()
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            defer {
+                                try? input.fileHandleForWriting.close()
+                                writeGroup.leave()
+                            }
+                            try? input.fileHandleForWriting.write(contentsOf: data)
+                        }
+                        let output = errors.fileHandleForReading.readDataToEndOfFile()
+                        writeGroup.wait()
+                        proc.waitUntilExit()
+                        if Task.isCancelled {
+                            continuation.resume(throwing: CancellationError())
+                            return
+                        }
+                        guard proc.terminationStatus == 0 else {
+                            let detail = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                            continuation.resume(throwing: SingBoxConfigError.invalidNodeConfiguration(detail.nonEmpty ?? L10n.tr("代理配置校验失败")))
+                            return
+                        }
+                        continuation.resume()
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            processBox.cancel()
         }
     }
 
@@ -142,7 +262,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
             throw SingBoxProcessError.binaryNotFound(binaryPath)
         }
 
-        stop()
+        await stopAsync()
 
         guard Self.isPortAvailable(mixedPort) else {
             throw SingBoxProcessError.portInUse(mixedPort)
@@ -177,7 +297,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         try Task.checkCancellation()
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
-        proc.arguments = ["run", "-c", config]
+        proc.arguments = ["run", "--disable-color", "-c", config]
         let stdin = input.map { _ in Pipe() }
         if let stdin { proc.standardInput = stdin }
 
@@ -187,55 +307,66 @@ public final class SingBoxProcessManager: @unchecked Sendable {
 
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            self?.ingestLogChunk(text)
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                self?.flushLogBuffer()
+                return
+            }
+            self?.ingestLogData(data)
         }
 
         proc.terminationHandler = { [weak self] terminated in
             pipe.fileHandleForReading.readabilityHandler = nil
             guard let self else { return }
-            let wasCurrent: Bool = {
-                self.lock.lock()
-                defer { self.lock.unlock() }
+            self.flushLogBuffer()
+            let unexpectedCallback: (@Sendable (Int32) -> Void)? = self.lock.withLock {
                 if self.process === terminated {
                     self.process = nil
                     self.outputPipe = nil
-                    return true
+                    return self._onUnexpectedExit
                 }
-                return false
-            }()
-            // stop() clears the reference before terminating an intentional shutdown.
-            if wasCurrent {
-                self.onUnexpectedExit?(terminated.terminationStatus)
+                return nil
             }
+            unexpectedCallback?(terminated.terminationStatus)
         }
 
         lock.withLock {
             self.process = proc
             self.outputPipe = pipe
+            self.logByteBuffer.removeAll(keepingCapacity: false)
         }
 
-        try proc.run()
-        if let input, let stdin {
-            defer { try? stdin.fileHandleForWriting.close() }
-            try stdin.fileHandleForWriting.write(contentsOf: input)
+        do {
+            try proc.run()
+            if let input, let stdin {
+                defer { try? stdin.fileHandleForWriting.close() }
+                try stdin.fileHandleForWriting.write(contentsOf: input)
+            }
+        } catch {
+            await stopAsync()
+            throw error
         }
 
         let api = ClashAPIClient(port: clashAPIPort, secret: clashAPISecret)
-        // Poll Clash API until ready (up to 3.5 seconds)
-        for _ in 0..<35 {
-            try Task.checkCancellation()
-            if !proc.isRunning {
-                let tail = recentLogs().suffix(4).joined(separator: " | ")
-                throw SingBoxProcessError.processExited(proc.terminationStatus, tail.isEmpty ? L10n.tr("请检查节点配置") : tail)
+        do {
+            for _ in 0..<35 {
+                try Task.checkCancellation()
+                if !proc.isRunning {
+                    await stopAsync()
+                    let tail = recentLogs().suffix(4).joined(separator: " | ")
+                    throw SingBoxProcessError.processExited(proc.terminationStatus, tail.isEmpty ? L10n.tr("请检查节点配置") : tail)
+                }
+                if await api.healthCheck() {
+                    return api
+                }
+                try await Task.sleep(nanoseconds: 100_000_000)
             }
-            if await api.healthCheck() {
-                return api
-            }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        } catch {
+            await stopAsync()
+            throw error
         }
 
-        stop()
+        await stopAsync()
         let tail = recentLogs().suffix(4).joined(separator: " | ")
         throw SingBoxProcessError.startTimeout(tail.isEmpty ? L10n.tr("Clash API 未响应") : tail)
     }
@@ -254,7 +385,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
             throw SingBoxProcessError.binaryNotFound(binaryPath)
         }
 
-        stop()
+        await stopAsync()
 
         guard Self.isPortAvailable(mixedPort) else {
             throw SingBoxProcessError.portInUse(mixedPort)
@@ -284,7 +415,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         LOG_FILE=\(Self.shellQuote(logURL.path))
         PARENT_PID=\(parentPID)
 
-        "$BINARY" run -c "$CONFIG" >> "$LOG_FILE" 2>&1 &
+        "$BINARY" run --disable-color -c "$CONFIG" >> "$LOG_FILE" 2>&1 &
         SB_PID=$!
         echo "$SB_PID" > "$PID_FILE"
         chmod 644 "$PID_FILE" 2>/dev/null || true
@@ -340,25 +471,30 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         let api = ClashAPIClient(port: clashAPIPort, secret: clashAPISecret)
         var logOffset: UInt64 = 0
 
-        // Wait up to 4.5s for TUN interface setup & Clash API readiness
-        for tick in 0..<45 {
-            logOffset = readNewLogBytes(from: logURL, offset: logOffset)
-            if await api.healthCheck() {
-                startElevatedMonitor(pidURL: pidURL, logURL: logURL, initialOffset: logOffset)
-                return api
-            }
-            // If PID file appeared and process already exited, abort early
-            if tick > 5, let pid = Self.readPidFile(pidURL), !Self.isProcessAlive(pid: pid) {
+        do {
+            for tick in 0..<45 {
+                try Task.checkCancellation()
                 logOffset = readNewLogBytes(from: logURL, offset: logOffset)
-                stop()
-                let tail = recentLogs().suffix(4).joined(separator: " | ")
-                throw SingBoxProcessError.processExited(1, tail.isEmpty ? L10n.tr("TUN 内核启动失败") : tail)
+                if await api.healthCheck() {
+                    startElevatedMonitor(pidURL: pidURL, logURL: logURL, initialOffset: logOffset)
+                    return api
+                }
+                if tick > 5, let pid = Self.readPidFile(pidURL), !Self.isProcessAlive(pid: pid) {
+                    logOffset = readNewLogBytes(from: logURL, offset: logOffset)
+                    await stopAsync()
+                    let tail = recentLogs().suffix(4).joined(separator: " | ")
+                    throw SingBoxProcessError.processExited(1, tail.isEmpty ? L10n.tr("TUN 内核启动失败") : tail)
+                }
+                try await Task.sleep(nanoseconds: 100_000_000)
             }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        } catch {
+            _ = readNewLogBytes(from: logURL, offset: logOffset)
+            await stopAsync()
+            throw error
         }
 
         _ = readNewLogBytes(from: logURL, offset: logOffset)
-        stop()
+        await stopAsync()
         let tail = recentLogs().suffix(4).joined(separator: " | ")
         throw SingBoxProcessError.startTimeout(tail.isEmpty ? L10n.tr("TUN 虚拟网卡或 Clash API 未响应") : tail)
     }
@@ -426,23 +562,25 @@ public final class SingBoxProcessManager: @unchecked Sendable {
 
                 if let pid = Self.readPidFile(pidURL) {
                     if !Self.isProcessAlive(pid: pid) {
-                        self.lock.withLock {
+                        let cb = self.lock.withLock { () -> (@Sendable (Int32) -> Void)? in
                             self.elevatedLockURL = nil
                             self.elevatedPidURL = nil
                             self.elevatedLogURL = nil
                             self.elevatedMonitorTask = nil
+                            return self._onUnexpectedExit
                         }
-                        self.onUnexpectedExit?(1)
+                        cb?(1)
                         break
                     }
                 } else if !FileManager.default.fileExists(atPath: pidURL.path) {
-                    self.lock.withLock {
+                    let cb = self.lock.withLock { () -> (@Sendable (Int32) -> Void)? in
                         self.elevatedLockURL = nil
                         self.elevatedPidURL = nil
                         self.elevatedLogURL = nil
                         self.elevatedMonitorTask = nil
+                        return self._onUnexpectedExit
                     }
-                    self.onUnexpectedExit?(1)
+                    cb?(1)
                     break
                 }
 
@@ -461,9 +599,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
             try handle.seek(toOffset: offset)
             let data = handle.readDataToEndOfFile()
             guard !data.isEmpty else { return offset }
-            if let text = String(data: data, encoding: .utf8) {
-                ingestLogChunk(text)
-            }
+            ingestLogData(data)
             return offset + UInt64(data.count)
         } catch {
             return offset
@@ -477,13 +613,13 @@ public final class SingBoxProcessManager: @unchecked Sendable {
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 proc.arguments = ["-e", source]
                 let errPipe = Pipe()
-                proc.standardOutput = Pipe()
+                proc.standardOutput = FileHandle.nullDevice
                 proc.standardError = errPipe
                 do {
                     try proc.run()
-                    proc.waitUntilExit()
                     let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errStr = String(data: errData, encoding: .utf8) ?? ""
+                    proc.waitUntilExit()
+                    let errStr = String(decoding: errData, as: UTF8.self)
                     continuation.resume(returning: (proc.terminationStatus, errStr))
                 } catch {
                     continuation.resume(returning: (-1, error.localizedDescription))
@@ -509,27 +645,56 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         return errno == EPERM
     }
 
+    private func ingestLogData(_ data: Data) {
+        let completeChunk: Data? = lock.withLock {
+            logByteBuffer.append(data)
+            guard let lastNewline = logByteBuffer.lastIndex(of: 0x0A) else { return nil }
+            let splitEnd = logByteBuffer.index(after: lastNewline)
+            let chunk = Data(logByteBuffer[..<splitEnd])
+            logByteBuffer.removeSubrange(..<splitEnd)
+            return chunk
+        }
+        guard let completeChunk else { return }
+        ingestLogChunk(String(decoding: completeChunk, as: UTF8.self))
+    }
+
+    private func flushLogBuffer() {
+        let remainder: Data? = lock.withLock {
+            guard !logByteBuffer.isEmpty else { return nil }
+            let chunk = logByteBuffer
+            logByteBuffer.removeAll(keepingCapacity: false)
+            return chunk
+        }
+        guard let remainder else { return }
+        ingestLogChunk(String(decoding: remainder, as: UTF8.self))
+    }
+
     private func ingestLogChunk(_ chunk: String) {
         let lines = chunk
             .components(separatedBy: .newlines)
-            .map { stripANSI($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map { Self.stripANSI($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !lines.isEmpty else { return }
 
-        lock.lock()
-        logLines.append(contentsOf: lines)
-        if logLines.count > maxLogLines {
-            logLines.removeFirst(logLines.count - maxLogLines)
+        let (lineCallback, batchCallback): ((@Sendable (String) -> Void)?, (@Sendable ([String]) -> Void)?) = lock.withLock {
+            logLines.append(contentsOf: lines)
+            if logLines.count > maxLogLines {
+                logLines.removeFirst(logLines.count - maxLogLines)
+            }
+            return (_onLogLine, _onLogLines)
         }
-        let callback = onLogLine
-        lock.unlock()
 
-        for line in lines {
-            callback?(line)
+        batchCallback?(lines)
+        if let lineCallback {
+            for line in lines {
+                lineCallback(line)
+            }
         }
     }
 
-    private func stripANSI(_ text: String) -> String {
-        text.replacingOccurrences(of: "\\u{001B}\\[[0-9;]*[a-zA-Z]", with: "", options: .regularExpression)
+    static func stripANSI(_ text: String) -> String {
+        guard text.contains("\u{1B}") else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return ansiRegex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
     }
 }

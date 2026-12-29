@@ -258,8 +258,9 @@ struct NodesView: View {
         .onDrop(of: [.fileURL, .plainText, .url], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
-        .onChange(of: appState.subscriptions.map(\.id)) { _, ids in
-            if let selectedGroupId = appState.nodesSelectedGroupId, !ids.contains(selectedGroupId) {
+        .onChange(of: idSignature(of: appState.subscriptions)) { _, _ in
+            if let selectedGroupId = appState.nodesSelectedGroupId,
+               !appState.subscriptions.contains(where: { $0.id == selectedGroupId }) {
                 appState.nodesSelectedGroupId = nil
             }
         }
@@ -268,8 +269,8 @@ struct NodesView: View {
                 appState.nodesSelectedRegion = nil
             }
         }
-        .onChange(of: list.map(\.id)) { _, ids in
-            let valid = Set(ids)
+        .onChange(of: idSignature(of: list)) { _, _ in
+            let valid = Set(list.map(\.id))
             if let highlightedID, !valid.contains(highlightedID) {
                 self.highlightedID = nil
             }
@@ -285,10 +286,22 @@ struct NodesView: View {
         .animation(reduceMotion ? nil : TiziMotion.smooth, value: multiSelectedIDs.isEmpty)
     }
 
+    private func idSignature<S: Sequence>(of items: S) -> Int where S.Element: Identifiable, S.Element.ID: Hashable {
+        var hasher = Hasher()
+        for item in items { hasher.combine(item.id) }
+        return hasher.finalize()
+    }
+
     // MARK: - Scope Bar
 
     private var scopeBar: some View {
         @Bindable var appState = appState
+        var regionCounts: [String: Int] = [:]
+        for node in appState.nodes {
+            if let region = node.regionIdentifier {
+                regionCounts[region, default: 0] += 1
+            }
+        }
         let regions = appState.availableRegions
 
         return HStack(spacing: 12) {
@@ -315,7 +328,7 @@ struct NodesView: View {
                     Picker(L10n.tr("地区"), selection: $appState.nodesSelectedRegion) {
                         Text(L10n.tr("全部地区")).tag(String?.none)
                         ForEach(regions, id: \.self) { region in
-                            let count = appState.nodes.filter { $0.regionIdentifier == region }.count
+                            let count = regionCounts[region, default: 0]
                             Text(
                                 L10n.tr(
                                     "\(RegionFormatter.label(for: region))（\(count)）",
@@ -507,13 +520,14 @@ struct NodesView: View {
                     }
                     .padding(.horizontal, 6)
 
+                    let activeSelectedID = appState.isAutoSelectRunning ? appState.selectedNode?.id : appState.settings.selectedNodeId
                     LazyVStack(spacing: 2) {
                         ForEach(Array(list.enumerated()), id: \.element.id) { index, node in
                             let isHighlighted = listFocused && highlightedID == node.id
                             let isMultiSelected = multiSelectedIDs.contains(node.id)
-                            let isNodeSelected = (appState.isAutoSelectRunning ? appState.selectedNode?.id : appState.settings.selectedNodeId) == node.id
+                            let isNodeSelected = activeSelectedID == node.id
                             let prevSelected = index > 0 && (
-                                (appState.isAutoSelectRunning ? appState.selectedNode?.id : appState.settings.selectedNodeId) == list[index - 1].id
+                                activeSelectedID == list[index - 1].id
                                 || multiSelectedIDs.contains(list[index - 1].id)
                             )
                             if index > 0 && !isNodeSelected && !isMultiSelected && !prevSelected {
@@ -720,7 +734,7 @@ struct NodeDetails: View {
             }
 
             if let date = node.lastTestedAt {
-                LabeledContent(L10n.tr("上次测速"), value: date.formatted(date: .abbreviated, time: .standard))
+                LabeledContent(L10n.tr("上次测速"), value: Formatters.dateTime(date, date: .abbreviated, time: .standard))
             }
 
             Divider().padding(.top, 2)

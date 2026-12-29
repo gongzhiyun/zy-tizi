@@ -55,7 +55,6 @@ public final class AdaptiveRouting {
         }
     }
 
-    // Keep credentials, paths, query strings, IP literals and local names out of probes.
     static func hostname(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = value.contains("://") ? value : "https://" + value
@@ -88,11 +87,17 @@ public final class AdaptiveRouting {
     }
 
     private func recordFailure(_ host: String, api: ClashAPIClient, now: Date) {
-        guard cooldown[host] == nil else { return }
+        guard cooldown[host].map({ $0 <= now }) ?? true else { return }
+        cooldown[host] = nil
         if let previous = failures[host], now.timeIntervalSince(previous) < 90 {
             schedule(host, api: api, now: now)
-        } else if failures.count < 256 {
-            failures[host] = now
+        } else {
+            if failures.count >= 256 {
+                failures = failures.filter { now.timeIntervalSince($0.value) < 90 }
+            }
+            if failures.count < 256 {
+                failures[host] = now
+            }
         }
     }
 
@@ -131,7 +136,7 @@ public final class AdaptiveRouting {
     }
 
     private func schedule(_ host: String, api: ClashAPIClient, now: Date) {
-        guard now >= nextAutomaticCheck, checks.isEmpty, cooldown[host] == nil else { return }
+        guard now >= nextAutomaticCheck, checks.isEmpty, cooldown[host].map({ $0 <= now }) ?? true else { return }
         nextAutomaticCheck = now.addingTimeInterval(10)
         _ = begin(host, api: api)
     }
@@ -284,21 +289,41 @@ public struct BandwidthMeasurement: Sendable {
     public init() {}
 }
 
+extension URLSessionConfiguration {
+    static func tiziEphemeral(
+        proxyPort: Int?,
+        directWhenNil: Bool = false,
+        requestTimeout: TimeInterval,
+        resourceTimeout: TimeInterval
+    ) -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = requestTimeout
+        config.timeoutIntervalForResource = resourceTimeout
+        if let port = proxyPort {
+            config.connectionProxyDictionary = [
+                kCFNetworkProxiesHTTPEnable as String: true,
+                kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
+                kCFNetworkProxiesHTTPPort as String: port,
+                kCFNetworkProxiesHTTPSEnable as String: true,
+                kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
+                kCFNetworkProxiesHTTPSPort as String: port
+            ]
+        } else if directWhenNil {
+            config.connectionProxyDictionary = [:]
+        }
+        return config
+    }
+}
+
 public enum ConnectivityChecker {
     private static func proxySession(mixedPort: Int, timeoutSeconds: Double) -> URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds + 4
+        let config = URLSessionConfiguration.tiziEphemeral(
+            proxyPort: mixedPort,
+            requestTimeout: timeoutSeconds,
+            resourceTimeout: timeoutSeconds + 4
+        )
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         config.httpMaximumConnectionsPerHost = 2
-        config.connectionProxyDictionary = [
-            kCFNetworkProxiesHTTPEnable as String: true,
-            kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
-            kCFNetworkProxiesHTTPPort as String: mixedPort,
-            kCFNetworkProxiesHTTPSEnable as String: true,
-            kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
-            kCFNetworkProxiesHTTPSPort as String: mixedPort
-        ]
         return URLSession(configuration: config)
     }
 
@@ -345,10 +370,11 @@ public enum ConnectivityChecker {
             result.isUploading = upload
             await progress(result)
             let sizes = upload ? uploadSizes : downloadSizes
+            let maxSize = sizes.last ?? sizes[0]
             var nextSize = sizes[0]
             for limit in sizes {
                 let bytes = min(nextSize, limit)
-                let seconds = try await transfer(bytes: bytes, upload: upload)
+                let seconds = max(0.001, try await transfer(bytes: bytes, upload: upload))
                 let bytesPerSecond = Double(bytes) / seconds
                 let mbps = bytesPerSecond * 8 / 1_000_000
                 if upload { result.uploadMbps = mbps }
@@ -356,7 +382,7 @@ public enum ConnectivityChecker {
                 await progress(result)
                 if seconds >= 1 { break }
                 // Aim for a two-second sample on slower links.
-                nextSize = Int(bytesPerSecond * 2)
+                nextSize = max(sizes[0], Int(min(bytesPerSecond * 2, Double(maxSize))))
             }
         }
     }

@@ -3,9 +3,32 @@ import Foundation
 
 @MainActor
 public final class GlobalHotkeyManager {
-    private var eventHandler: EventHandlerRef?
-    private var toggleHotKeyRef: EventHotKeyRef?
-    private var modeHotKeyRef: EventHotKeyRef?
+    private final class CarbonHandles: @unchecked Sendable {
+        var eventHandler: EventHandlerRef?
+        var toggleHotKeyRef: EventHotKeyRef?
+        var modeHotKeyRef: EventHotKeyRef?
+
+        func releaseAll() {
+            if let ref = toggleHotKeyRef {
+                UnregisterEventHotKey(ref)
+                toggleHotKeyRef = nil
+            }
+            if let ref = modeHotKeyRef {
+                UnregisterEventHotKey(ref)
+                modeHotKeyRef = nil
+            }
+            if let handler = eventHandler {
+                RemoveEventHandler(handler)
+                eventHandler = nil
+            }
+        }
+
+        deinit {
+            releaseAll()
+        }
+    }
+
+    private let handles = CarbonHandles()
     private var isRegistered = false
 
     public var onToggleProxy: (() -> Void)?
@@ -61,7 +84,7 @@ public final class GlobalHotkeyManager {
             1,
             &eventSpec,
             userData,
-            &eventHandler
+            &handles.eventHandler
         )
         guard installStatus == noErr else { return }
 
@@ -69,42 +92,35 @@ public final class GlobalHotkeyManager {
 
         // Ctrl + Option + T -> Toggle Proxy
         let toggleHotKeyID = EventHotKeyID(signature: Self.signature, id: Self.toggleId)
-        RegisterEventHotKey(
+        let toggleStatus = RegisterEventHotKey(
             UInt32(kVK_ANSI_T),
             modifiers,
             toggleHotKeyID,
             GetApplicationEventTarget(),
             0,
-            &toggleHotKeyRef
+            &handles.toggleHotKeyRef
         )
 
         // Ctrl + Option + M -> Cycle Routing Mode
         let modeHotKeyID = EventHotKeyID(signature: Self.signature, id: Self.modeId)
-        RegisterEventHotKey(
+        let modeStatus = RegisterEventHotKey(
             UInt32(kVK_ANSI_M),
             modifiers,
             modeHotKeyID,
             GetApplicationEventTarget(),
             0,
-            &modeHotKeyRef
+            &handles.modeHotKeyRef
         )
 
+        if toggleStatus != noErr && modeStatus != noErr {
+            handles.releaseAll()
+            return
+        }
         isRegistered = true
     }
 
     public func unregister() {
-        if let ref = toggleHotKeyRef {
-            UnregisterEventHotKey(ref)
-            toggleHotKeyRef = nil
-        }
-        if let ref = modeHotKeyRef {
-            UnregisterEventHotKey(ref)
-            modeHotKeyRef = nil
-        }
-        if let handler = eventHandler {
-            RemoveEventHandler(handler)
-            eventHandler = nil
-        }
+        handles.releaseAll()
         isRegistered = false
     }
 

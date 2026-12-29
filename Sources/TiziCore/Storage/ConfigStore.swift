@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 public struct TiziBackupBundle: Codable, Sendable {
     public let version: Int
@@ -24,6 +25,8 @@ public struct TiziBackupBundle: Codable, Sendable {
 
 public final class ConfigStore: Sendable {
     public let baseDirectory: URL
+    private let ioQueue = DispatchQueue(label: "com.tizi.configstore", qos: .utility)
+    private static let logger = Logger(subsystem: "com.tizi.client", category: "ConfigStore")
 
     public init(baseDirectory: URL? = nil) {
         if let baseDirectory {
@@ -32,7 +35,33 @@ public final class ConfigStore: Sendable {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             self.baseDirectory = appSupport.appendingPathComponent("Tizi", isDirectory: true)
         }
-        try? FileManager.default.createDirectory(at: self.baseDirectory, withIntermediateDirectories: true)
+        Self.ensureBaseDirectory(self.baseDirectory)
+    }
+
+    private static func ensureBaseDirectory(_ url: URL) {
+        do {
+            try FileManager.default.createDirectory(
+                at: url,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        } catch {
+            logger.error("Failed to create config directory \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private static func makeEncoder(pretty: Bool) -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 
     public var nodesURL: URL { baseDirectory.appendingPathComponent("nodes.json") }
@@ -48,7 +77,11 @@ public final class ConfigStore: Sendable {
     }
 
     public func saveTrafficLedger(_ ledger: TrafficLedgerData) {
-        save(ledger, to: trafficLedgerURL)
+        saveSync(ledger, to: trafficLedgerURL, pretty: false)
+    }
+
+    public func saveTrafficLedgerAsync(_ ledger: TrafficLedgerData) {
+        saveAsync(ledger, to: trafficLedgerURL, pretty: false)
     }
 
     public func loadNodes() -> [ProxyNode] {
@@ -56,7 +89,11 @@ public final class ConfigStore: Sendable {
     }
 
     public func saveNodes(_ nodes: [ProxyNode]) {
-        save(nodes, to: nodesURL)
+        saveSync(nodes, to: nodesURL, pretty: true)
+    }
+
+    public func saveNodesAsync(_ nodes: [ProxyNode]) {
+        saveAsync(nodes, to: nodesURL, pretty: true)
     }
 
     public func loadSubscriptions() -> [SubscriptionItem] {
@@ -64,7 +101,11 @@ public final class ConfigStore: Sendable {
     }
 
     public func saveSubscriptions(_ subs: [SubscriptionItem]) {
-        save(subs, to: subscriptionsURL)
+        saveSync(subs, to: subscriptionsURL, pretty: true)
+    }
+
+    public func saveSubscriptionsAsync(_ subs: [SubscriptionItem]) {
+        saveAsync(subs, to: subscriptionsURL, pretty: true)
     }
 
     public func loadSettings() -> AppSettings {
@@ -72,44 +113,63 @@ public final class ConfigStore: Sendable {
     }
 
     public func saveSettings(_ settings: AppSettings) {
-        save(settings, to: settingsURL)
+        saveSync(settings, to: settingsURL, pretty: true)
+    }
+
+    public func saveSettingsAsync(_ settings: AppSettings) {
+        saveAsync(settings, to: settingsURL, pretty: true)
+    }
+
+    public func flush() {
+        ioQueue.sync {}
     }
 
     public func exportBackupData(nodes: [ProxyNode], subscriptions: [SubscriptionItem], settings: AppSettings) throws -> Data {
         let bundle = TiziBackupBundle(nodes: nodes, subscriptions: subscriptions, settings: settings)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(bundle)
+        return try Self.makeEncoder(pretty: true).encode(bundle)
     }
 
     public func decodeBackupData(_ data: Data) throws -> TiziBackupBundle {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(TiziBackupBundle.self, from: data)
+        try Self.makeDecoder().decode(TiziBackupBundle.self, from: data)
     }
 
     public func writeRuntimeConfig(_ data: Data) throws -> URL {
-        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        try data.write(to: runtimeConfigURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: runtimeConfigURL.path)
-        return runtimeConfigURL
+        try ioQueue.sync {
+            Self.ensureBaseDirectory(baseDirectory)
+            try data.write(to: runtimeConfigURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: runtimeConfigURL.path)
+            return runtimeConfigURL
+        }
     }
 
     private func load<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(type, from: data)
+        ioQueue.sync {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? Self.makeDecoder().decode(type, from: data)
+        }
     }
 
-    private func save<T: Encodable>(_ value: T, to url: URL) {
-        try? FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(value) else { return }
-        try? data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    private func saveSync<T: Encodable>(_ value: T, to url: URL, pretty: Bool) {
+        ioQueue.sync {
+            Self.writeEncoded(value, to: url, baseDirectory: baseDirectory, pretty: pretty)
+        }
+    }
+
+    private func saveAsync<T: Encodable & Sendable>(_ value: T, to url: URL, pretty: Bool) {
+        let baseDir = baseDirectory
+        ioQueue.async {
+            Self.writeEncoded(value, to: url, baseDirectory: baseDir, pretty: pretty)
+        }
+    }
+
+    private static func writeEncoded<T: Encodable>(_ value: T, to url: URL, baseDirectory: URL, pretty: Bool) {
+        ensureBaseDirectory(baseDirectory)
+        do {
+            let data = try makeEncoder(pretty: pretty).encode(value)
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            logger.error("Failed to save \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 }

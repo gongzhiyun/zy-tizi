@@ -5,10 +5,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 
 EXPECTED=(
-  "a7e229f15e73cfe363b5037166c32a21e5cbca06b59f3d622ebd1f88784f4fd0  Sources/Tizi/State/AppState.swift"
-  "fcd466cbcab20f072e2b9da8d029331752d6c6cde4614665f730ca95527a0b7e  Sources/TiziCore/System/SystemProxyManager.swift"
+  "b65c32f81a3db3fcceba73c8f464fadb654197c8d872a0239c602385e71b07dd  Sources/Tizi/State/AppState.swift"
+  "ce5b64ad0bb52af7363b787262a03326cabc2585e1112b59fd3b0f595bfe0656  Sources/TiziCore/System/SystemProxyManager.swift"
   "5ea42aa0ca6b357cc900c603587e805e1e6595cbfb1657cfef6e922f3e38f6a6  Sources/TiziProxyHelper/main.swift"
-  "fdf0c1649f2604eaf85568e3615a391730ad0fbd99bd4a791d3fa979b2b809b2  Sources/TiziCore/Engine/SingBoxProcessManager.swift"
+  "1b7e67a12049a518478e60197bc4fe31a633a4c929abff693ddcd9f4fd36cecf  Sources/TiziCore/Engine/SingBoxProcessManager.swift"
 )
 
 cd "$REPO_ROOT"

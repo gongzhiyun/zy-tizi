@@ -14,6 +14,22 @@ public struct LocalEnvironmentInfo: Sendable {
     public let v2rayNDatabasePath: String?
     public let v2rayNNodeCount: Int
     public let v2rayNSubCount: Int
+
+    public init(
+        singBoxPath: String?,
+        singBoxVersion: String?,
+        rulesDirectory: String?,
+        v2rayNDatabasePath: String?,
+        v2rayNNodeCount: Int,
+        v2rayNSubCount: Int
+    ) {
+        self.singBoxPath = singBoxPath
+        self.singBoxVersion = singBoxVersion
+        self.rulesDirectory = rulesDirectory
+        self.v2rayNDatabasePath = v2rayNDatabasePath
+        self.v2rayNNodeCount = v2rayNNodeCount
+        self.v2rayNSubCount = v2rayNSubCount
+    }
 }
 
 public enum V2RayNImportError: LocalizedError, Sendable {
@@ -62,6 +78,14 @@ public enum V2RayNImporter {
         )
     }
 
+    public static func detectEnvironmentAsync(singBoxPath: String? = nil, rulesDirectory: String? = nil) async -> LocalEnvironmentInfo {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: detectEnvironment(singBoxPath: singBoxPath, rulesDirectory: rulesDirectory))
+            }
+        }
+    }
+
     public static func querySingBoxVersion(at path: String) -> String? {
         guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
         let proc = Process()
@@ -69,11 +93,11 @@ public enum V2RayNImporter {
         proc.arguments = ["version"]
         let pipe = Pipe()
         proc.standardOutput = pipe
-        proc.standardError = Pipe()
+        proc.standardError = FileHandle.nullDevice
         do {
             try proc.run()
-            proc.waitUntilExit()
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
             if let text = String(data: data, encoding: .utf8),
                let firstLine = text.components(separatedBy: .newlines).first?.nonEmpty {
                 return firstLine.replacingOccurrences(of: "sing-box version ", with: "")
@@ -97,6 +121,7 @@ public enum V2RayNImporter {
             throw V2RayNImportError.openFailed(msg)
         }
         defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 2000)
 
         // 1. Read subscriptions
         var subscriptions: [SubscriptionItem] = []
@@ -149,7 +174,11 @@ public enum V2RayNImporter {
         """
 
         var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, profileSQL, -1, &stmt, nil) == SQLITE_OK, let stmt {
+        guard sqlite3_prepare_v2(db, profileSQL, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            let msg = String(cString: sqlite3_errmsg(db))
+            throw V2RayNImportError.openFailed(msg)
+        }
+        do {
             defer { sqlite3_finalize(stmt) }
             while sqlite3_step(stmt) == SQLITE_ROW {
                 let indexId = columnString(stmt, 0)
@@ -353,6 +382,7 @@ public enum V2RayNImporter {
             return nil
         }
         defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 2000)
 
         func scalarCount(_ sql: String) -> Int {
             var stmt: OpaquePointer?

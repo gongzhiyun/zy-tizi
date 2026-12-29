@@ -27,7 +27,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --version)
-      APP_VERSION="${2:-}"
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: --version requires a value" >&2
+        exit 1
+      fi
+      APP_VERSION="$2"
       shift 2
       ;;
     *)
@@ -70,9 +74,12 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin" "$RESOURCES_DIR/rules" "$RESOURCES_DIR/Licenses"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 chmod +x "$MACOS_DIR/$APP_NAME"
-if [[ -d "$(dirname "$BIN_PATH")/Tizi_Tizi.bundle" ]]; then
-  cp -R "$(dirname "$BIN_PATH")/Tizi_Tizi.bundle" "$RESOURCES_DIR/"
+RESOURCE_BUNDLE="$(dirname "$BIN_PATH")/Tizi_Tizi.bundle"
+if [[ ! -d "$RESOURCE_BUNDLE" ]]; then
+  echo "Error: Resource bundle missing at $RESOURCE_BUNDLE" >&2
+  exit 1
 fi
+cp -R "$RESOURCE_BUNDLE" "$RESOURCES_DIR/"
 
 # Bundle sing-box binary & core SRS rule sets inside Tizi.app for 100% standalone operation
 VENDOR_SINGBOX="$ROOT_DIR/vendor/bin/sing-box"
@@ -85,9 +92,14 @@ fi
 cp -f "$VENDOR_SINGBOX" "$RESOURCES_DIR/bin/sing-box"
 chmod +x "$RESOURCES_DIR/bin/sing-box"
 
-if [[ -d "$VENDOR_RULES" ]]; then
-  cp -f "$VENDOR_RULES"/*.srs "$RESOURCES_DIR/rules/"
-fi
+for required_rule in geosite-cn.srs geosite-private.srs geosite-category-ads-all.srs geoip-cn.srs; do
+  if [[ ! -s "$VENDOR_RULES/$required_rule" ]]; then
+    echo "Error: Rule set missing at $VENDOR_RULES/$required_rule" >&2
+    echo "Run ./scripts/fetch-vendor.sh first to download sing-box and rule sets." >&2
+    exit 1
+  fi
+done
+cp -f "$VENDOR_RULES"/*.srs "$RESOURCES_DIR/rules/"
 
 # Bundle Tizi and upstream third-party license texts inside Tizi.app
 VENDOR_LICENSES="$ROOT_DIR/vendor/licenses"
@@ -156,12 +168,16 @@ EOF
 plutil -lint "$CONTENTS/Info.plist"
 
 echo "==> Signing embedded executables and $APP_BUNDLE..."
-codesign --force --sign - "$RESOURCES_DIR/bin/sing-box"
 IDENTITY=""
 if [[ "$FORCE_ADHOC" -eq 0 ]]; then
-  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"Apple Development: / && !chosen {print $2; chosen=1}' || true)"
+  if [[ -n "${TIZI_SIGN_IDENTITY:-}" ]]; then
+    IDENTITY="$TIZI_SIGN_IDENTITY"
+  else
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"Apple Development: / && !chosen {print $2; chosen=1}' || true)"
+  fi
 fi
 if [[ -n "$IDENTITY" ]]; then
+  codesign --force --options runtime --sign "$IDENTITY" "$RESOURCES_DIR/bin/sing-box"
   HELPER_PLIST="$CONTENTS/Library/LaunchDaemons/$HELPER_ID.plist"
   mkdir -p "$(dirname "$HELPER_PLIST")"
   cp "$(dirname "$BIN_PATH")/$HELPER_NAME" "$MACOS_DIR/$HELPER_NAME"
@@ -182,6 +198,7 @@ EOF
   codesign --force --options runtime --sign "$IDENTITY" "$APP_BUNDLE"
 else
   echo "==> Using ad-hoc signing (interactive system proxy authorization)."
+  codesign --force --sign - "$RESOURCES_DIR/bin/sing-box"
   codesign --force --sign - "$APP_BUNDLE"
 fi
 codesign --verify --deep --strict "$APP_BUNDLE"

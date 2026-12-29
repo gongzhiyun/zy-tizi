@@ -554,14 +554,14 @@ private struct ActivityPanel: View {
     @State private var hover: CGFloat?
     @State private var selected: CGFloat?
     @State private var proxyOnly = false
-    @State private var monthly = false
 
     private var samples: [TrafficSample] {
         let history = frozen?.traffic ?? appState.trafficHistory
         guard let end = history.last?.timestamp else { return [] }
         let start = end.addingTimeInterval(-Double(duration))
         let first = history.lastIndex(where: { $0.timestamp < start }).map { $0 + 1 } ?? 0
-        return Array(history[first...])
+        let slice = Array(history[first...])
+        return TrafficSparklineView.downsamplePreservingPeaks(slice, maxPoints: 300)
     }
 
     private func index(in data: [TrafficSample]) -> Int? {
@@ -635,8 +635,8 @@ private struct ActivityPanel: View {
         HStack(alignment: .top, spacing: spacing) {
             applications(recent, time: inspected?.timestamp ?? frozen?.traffic.last?.timestamp)
             VStack(spacing: spacing) {
-                latency
-                usage
+                ActivityLatencyCard(compact: compact)
+                ActivityUsageCard(compact: compact)
             }
             .frame(minWidth: compact ? 220 : 272, maxWidth: compact ? 256 : 340)
         }
@@ -659,11 +659,22 @@ private struct ActivityPanel: View {
     }
 
     private func chart(_ data: [TrafficSample], cursor: Int?) -> some View {
-        let peak = max(16 * 1024, data.map { max($0.upBytesPerSec, $0.downBytesPerSec) }.max() ?? 0)
+        let peak = data.reduce(Int64(16 * 1024)) { max($0, max($1.upBytesPerSec, $1.downBytesPerSec)) }
+        let inspectedSample = cursor.map { data[$0] }
         return Grid(horizontalSpacing: 10, verticalSpacing: 6) {
             GridRow {
-                TrafficSparklineView(samples: data, inspectedIndex: cursor, duration: Double(duration))
+                TrafficSparklineView(samples: data, duration: Double(duration), showsCursor: false)
                     .frame(minHeight: compact ? 96 : 64, maxHeight: 240)
+                    .overlay {
+                        TrafficCursorOverlay(
+                            sample: inspectedSample ?? data.last,
+                            endTimestamp: data.last?.timestamp,
+                            duration: Double(duration),
+                            peak: peak,
+                            showLine: inspectedSample != nil
+                        )
+                        .allowsHitTesting(false)
+                    }
                     .overlay {
                         GeometryReader { geo in
                             let width = max(1, geo.size.width - 8)
@@ -680,10 +691,9 @@ private struct ActivityPanel: View {
                                     let left = 1 - last.timestamp.timeIntervalSince(first.timestamp) / Double(duration)
                                     selected = min(1, max(left, (event.location.x - 4) / width))
                                 })
-                            if let cursor, let last = data.last {
-                                let sample = data[cursor]
+                            if let sample = inspectedSample, let last = data.last {
                                 let fraction = 1 - last.timestamp.timeIntervalSince(sample.timestamp) / Double(duration)
-                                Text(sample.timestamp.formatted(date: .omitted, time: .standard))
+                                Text(Formatters.standardTime(sample.timestamp))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.primary)
                                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -731,7 +741,7 @@ private struct ActivityPanel: View {
                             Text(L10n.tr("现在"))
                         } else if let end = data.last?.timestamp {
                             let date = end.addingTimeInterval(Double(tick - 4) * Double(duration) / 4)
-                            Text(date.formatted(date: .omitted, time: duration == 3600 ? .shortened : .standard))
+                            Text(duration == 3600 ? Formatters.shortTime(date) : Formatters.standardTime(date))
                         } else {
                             Text("−\(duration * (4 - tick) / 4) s")
                         }
@@ -754,7 +764,7 @@ private struct ActivityPanel: View {
         return VStack(spacing: 0) {
             HStack(alignment: .center) {
                 if let time {
-                    Text(time.formatted(date: .omitted, time: .standard)).font(.headline.monospacedDigit())
+                    Text(Formatters.standardTime(time)).font(.headline.monospacedDigit())
                 } else {
                     Text(L10n.tr("应用速率")).font(.headline)
                 }
@@ -828,10 +838,50 @@ private struct ActivityPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .tiziInsetGroup(cornerRadius: 16)
     }
+}
 
-    private var latency: some View {
+private struct TrafficCursorOverlay: View {
+    let sample: TrafficSample?
+    let endTimestamp: Date?
+    let duration: TimeInterval
+    let peak: Int64
+    let showLine: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            guard let sample, let end = endTimestamp else { return }
+            let insetX: CGFloat = 4
+            let top: CGFloat = 6
+            let bottom = size.height - 6
+            let right = size.width - insetX
+            let cx = right - (right - insetX) * end.timeIntervalSince(sample.timestamp) / duration
+            func y(_ value: Int64) -> CGFloat {
+                bottom - CGFloat(value) / CGFloat(max(1, peak)) * (bottom - top)
+            }
+            if showLine {
+                var cursor = Path()
+                cursor.move(to: CGPoint(x: cx, y: top))
+                cursor.addLine(to: CGPoint(x: cx, y: bottom))
+                context.stroke(cursor, with: .color(Color.primary.opacity(0.26)), lineWidth: 1)
+            }
+            for (value, color) in [(sample.downBytesPerSec, Color.tiziDownload), (sample.upBytesPerSec, Color.tiziUpload)] {
+                let pt = CGPoint(x: cx, y: y(value))
+                let dot = CGRect(origin: pt, size: .zero)
+                context.fill(Path(ellipseIn: dot.insetBy(dx: -5.5, dy: -5.5)), with: .color(color.opacity(0.18)))
+                context.fill(Path(ellipseIn: dot.insetBy(dx: -3.8, dy: -3.8)), with: .color(Color.tiziCardBackground))
+                context.fill(Path(ellipseIn: dot.insetBy(dx: -2.4, dy: -2.4)), with: .color(color))
+            }
+        }
+    }
+}
+
+private struct ActivityLatencyCard: View {
+    @Environment(AppState.self) private var appState
+    let compact: Bool
+
+    var body: some View {
         let delays = appState.recentDelays
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
                 Text(appState.activeRoutingMode == .direct ? L10n.tr("直连延迟") : L10n.tr("代理延迟")).font(.headline)
                 Spacer()
@@ -905,8 +955,14 @@ private struct ActivityPanel: View {
                 .foregroundStyle(value == nil ? .tertiary : .primary)
         }
     }
+}
 
-    private var usage: some View {
+private struct ActivityUsageCard: View {
+    @Environment(AppState.self) private var appState
+    let compact: Bool
+    @State private var monthly = false
+
+    var body: some View {
         let record = monthly ? appState.monthTraffic : appState.todayTraffic
         let observed = record.observedProxy != nil
         let first = record.observedProxy ?? record.downBytes
@@ -915,7 +971,7 @@ private struct ActivityPanel: View {
         let ratio = total > 0 ? Double(first) / Double(total) : 0
         let percent = Int((ratio * 100).rounded())
         let secondColor: Color = observed ? .tiziConnected : .tiziUpload
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
                 Text(L10n.tr("累计流量")).font(.headline)
                 Spacer()
@@ -986,9 +1042,28 @@ struct ApplicationIcon: View {
     @Environment(AppState.self) private var appState
     let path: String?
 
+    @MainActor
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 128
+        return c
+    }()
+
+    @MainActor
+    private static func cachedIcon(for path: String) -> NSImage {
+        let key = path as NSString
+        if let existing = cache.object(forKey: key) {
+            return existing
+        }
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        icon.size = NSSize(width: 60, height: 60)
+        cache.setObject(icon, forKey: key)
+        return icon
+    }
+
     var body: some View {
         if let path, !appState.settings.hideServerAddress {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+            Image(nsImage: Self.cachedIcon(for: path))
                 .resizable().frame(width: 30, height: 30)
         } else {
             Image(systemName: appState.settings.hideServerAddress ? "lock.fill" : "terminal")
@@ -1153,20 +1228,13 @@ struct TrafficDetails: View {
     @Environment(AppState.self) private var appState
     @State private var hoverFraction: CGFloat?
 
-    private var samples: [TrafficSample] { Array(appState.trafficHistory.suffix(60)) }
-
-    private var inspectedIndex: Int? {
-        guard let hoverFraction, !samples.isEmpty else { return nil }
-        return Int((hoverFraction * CGFloat(samples.count - 1)).rounded())
-    }
-
-    private var peakBytesPerSec: Int64? {
-        samples.map { max($0.downBytesPerSec, $0.upBytesPerSec) }.max()
-    }
-
     var body: some View {
         let live = appState.connectionStatus.isConnected
         let usage = appState.todayTraffic
+        let samples = live ? Array(appState.trafficHistory.suffix(60)) : []
+        let inspectedIndex: Int? = hoverFraction.flatMap { frac in
+            samples.isEmpty ? nil : Int((frac * CGFloat(samples.count - 1)).rounded())
+        }
         let inspected = inspectedIndex.map { samples[$0] }
         let hasChart = live && !samples.isEmpty
         VStack(alignment: .leading, spacing: 10) {
@@ -1195,7 +1263,7 @@ struct TrafficDetails: View {
             }
 
             if live {
-                if hasChart { trafficChart }
+                if hasChart { trafficChart(samples: samples, inspectedIndex: inspectedIndex) }
                 Divider()
                 HStack {
                     Text(L10n.tr("今日下载 \(Formatters.bytes(usage.downBytes))", "Today Down \(Formatters.bytes(usage.downBytes))"))
@@ -1214,8 +1282,11 @@ struct TrafficDetails: View {
         .padding(.vertical, 15)
     }
 
-    private var trafficChart: some View {
-        VStack(spacing: 1) {
+    private func trafficChart(samples: [TrafficSample], inspectedIndex: Int?) -> some View {
+        let peakBytesPerSec: Int64? = samples.isEmpty
+            ? nil
+            : samples.reduce(Int64(0)) { max($0, max($1.downBytesPerSec, $1.upBytesPerSec)) }
+        return VStack(spacing: 1) {
             TrafficSparklineView(samples: samples, height: 86, inspectedIndex: inspectedIndex)
                 .overlay {
                     GeometryReader { geometry in
@@ -1233,11 +1304,11 @@ struct TrafficDetails: View {
                 }
             HStack {
                 if let first = samples.first {
-                    Text(first.timestamp.formatted(date: .omitted, time: .standard))
+                    Text(Formatters.standardTime(first.timestamp))
                     Spacer()
                 }
                 if let inspectedIndex {
-                    Text(samples[inspectedIndex].timestamp.formatted(date: .omitted, time: .standard))
+                    Text(Formatters.standardTime(samples[inspectedIndex].timestamp))
                         .foregroundStyle(Color.tiziAccent)
                 } else if let peakBytesPerSec {
                     Text(L10n.tr("峰值 \(Formatters.speed(peakBytesPerSec))", "Peak \(Formatters.speed(peakBytesPerSec))"))

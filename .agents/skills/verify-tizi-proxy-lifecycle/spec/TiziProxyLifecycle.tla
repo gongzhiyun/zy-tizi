@@ -4,17 +4,17 @@ EXTENDS Naturals
 \* Formal model of Tizi's connection, system proxy, and XPC helper lifecycle.
 \* Covered Swift files:
 \*   - Sources/Tizi/State/AppState.swift
-\*       connect/startCore (L738-L865), disconnect (L910-L924), endSession (L880-L908),
-\*       handleUnexpectedCoreExit/recoverCore (L940-L973), setSystemProxy (L1574-L1642),
-\*       finishLaunch (L314-L333)
+\*       finishLaunch (L393-L407), connect/startCore (L919-L1056), endSession (L1077-L1119),
+\*       disconnect (L1121-L1132), handleUnexpectedCoreExit/recoverCore (L1156-L1187),
+\*       setSystemProxy (L2005-L2089)
 \*   - Sources/TiziCore/System/SystemProxyManager.swift
-\*       recoverIfNeeded (L96-L112), enable (L177-L199), disable (L201-L218),
-\*       updatePreferences (L221-L262)
+\*       recoverIfNeeded (L114-L130), enable (L190-L213), disable (L216-L233),
+\*       updatePreferences (L237-L283)
 \*   - Sources/TiziProxyHelper/main.swift
 \*       ProxyService.enable (L26-L48), disable (L50-L53), restore (L56-L63),
 \*       invalidationHandler (L18-L20)
 \*   - Sources/TiziCore/Engine/SingBoxProcessManager.swift
-\*       start/stop/stopAsync/terminationHandler (L136-L224, L345-L392)
+\*       start/launch/stop/stopAsync/terminationHandler (L254-L370, L502-L556)
 
 CONSTANTS
     UseHelper,             \* FALSE = direct SystemProxyManager; TRUE = privileged TiziProxyHelper XPC

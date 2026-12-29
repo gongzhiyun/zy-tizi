@@ -4,20 +4,10 @@ import TiziCore
 
 @MainActor
 final class TiziAppDelegate: NSObject, NSApplicationDelegate {
-    private var ready = false
+    let appState = AppState()
     private var started = false
-    weak var appState: AppState? {
-        didSet { startIfReady() }
-    }
-
-    private func startIfReady() {
-        guard ready, !started, let appState else { return }
-        started = true
-        Task { await appState.finishLaunch() }
-    }
 
     var reopenMainWindow: (() -> Void)?
-    private var closeObserver: NSObjectProtocol?
     private var sigtermSource: DispatchSourceSignal?
     private var sigintSource: DispatchSourceSignal?
 
@@ -34,16 +24,16 @@ final class TiziAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSApp.setActivationPolicy(.regular)
-        ready = true
-        startIfReady()
-        appState?.applyAppearance()
+        started = true
+        appState.applyAppearance()
+        Task { await appState.finishLaunch() }
 
         // Ensure SIGTERM / SIGINT also trigger graceful core & system proxy cleanup
         signal(SIGTERM, SIG_IGN)
         let termSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         termSrc.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                self?.appState?.cleanupBeforeQuit()
+                self?.appState.cleanupBeforeQuit()
                 exit(0)
             }
         }
@@ -54,33 +44,45 @@ final class TiziAppDelegate: NSObject, NSApplicationDelegate {
         let intSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         intSrc.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                self?.appState?.cleanupBeforeQuit()
+                self?.appState.cleanupBeforeQuit()
                 exit(0)
             }
         }
         intSrc.resume()
         self.sigintSource = intSrc
 
-        closeObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 140_000_000)
-                guard let self else { return }
-                let hasVisibleMainWindow = NSApp.windows.contains { w in
-                    w.isVisible && !(w is NSPanel) && w.level == .normal
-                }
-                if !hasVisibleMainWindow, self.appState?.settings.hideDockIconWhenClosed == true {
-                    NSApp.setActivationPolicy(.accessory)
-                }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWindowWillClose(_:)),
+            name: NSWindow.willCloseNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleWindowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow,
+              !(closed is NSPanel),
+              closed.level == .normal
+        else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard let self else { return }
+            let hasVisibleMainWindow = NSApp.windows.contains { w in
+                w.isVisible && !(w is NSPanel) && w.level == .normal
+            }
+            if !hasVisibleMainWindow,
+               self.appState.settings.hideDockIconWhenClosed,
+               NSApp.activationPolicy() != .accessory {
+                NSApp.setActivationPolicy(.accessory)
             }
         }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if started { appState?.refreshProxyHelper() }
+        if started {
+            appState.refreshProxyHelper()
+            appState.refreshMixedPortAvailability()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -93,11 +95,10 @@ final class TiziAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let obs = closeObserver {
-            NotificationCenter.default.removeObserver(obs)
-            closeObserver = nil
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        if started {
+            appState.cleanupBeforeQuit()
         }
-        appState?.cleanupBeforeQuit()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -109,26 +110,25 @@ final class TiziAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct TiziApp: App {
     @NSApplicationDelegateAdaptor(TiziAppDelegate.self) private var appDelegate
-    @State private var appState = AppState()
 
     var body: some Scene {
         Window("Tizi", id: "main") {
             MainWindowHost(appDelegate: appDelegate)
-                .environment(appState)
+                .environment(appDelegate.appState)
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1000, height: 728)
         .windowResizability(.contentMinSize)
         .commands {
-            ProxyCommands(appState: appState)
+            ProxyCommands(appState: appDelegate.appState)
         }
 
         MenuBarExtra {
             MenuBarHost(appDelegate: appDelegate)
-                .environment(appState)
+                .environment(appDelegate.appState)
         } label: {
-            MenuBarLabelView(appState: appState)
+            MenuBarLabelView(appState: appDelegate.appState)
         }
         .menuBarExtraStyle(.window)
     }
@@ -147,7 +147,6 @@ private struct MainWindowHost: View {
                 PanelVisibility { appState.mainWindowVisible = $0 }
             }
             .onAppear {
-                appDelegate.appState = appState
                 appDelegate.reopenMainWindow = { openWindow(id: "main") }
                 appState.applyAppearance()
             }
@@ -167,7 +166,6 @@ private struct MenuBarHost: View {
                 PanelVisibility { appState.menuVisible = $0 }
             }
             .onAppear {
-                appDelegate.appState = appState
                 appDelegate.reopenMainWindow = { openWindow(id: "main") }
             }
     }

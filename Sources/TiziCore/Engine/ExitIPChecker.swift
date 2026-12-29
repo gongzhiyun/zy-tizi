@@ -3,17 +3,11 @@ import Foundation
 public enum ExitIPChecker {
     /// Queries exit IP & geo info explicitly through the local mixed proxy port.
     public static func fetchViaProxy(mixedPort: Int) async -> ExitIPInfo? {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 6
-        config.timeoutIntervalForResource = 8
-        config.connectionProxyDictionary = [
-            kCFNetworkProxiesHTTPEnable as String: true,
-            kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
-            kCFNetworkProxiesHTTPPort as String: mixedPort,
-            kCFNetworkProxiesHTTPSEnable as String: true,
-            kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
-            kCFNetworkProxiesHTTPSPort as String: mixedPort
-        ]
+        let config = URLSessionConfiguration.tiziEphemeral(
+            proxyPort: mixedPort,
+            requestTimeout: 6,
+            resourceTimeout: 8
+        )
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
 

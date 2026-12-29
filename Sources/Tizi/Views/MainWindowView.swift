@@ -73,20 +73,16 @@ struct MainWindowView: View {
     var body: some View {
         splitShell
             .frame(minWidth: 740, minHeight: 520)
-            .onChange(of: appState.showingSubscriptions, initial: true) { _, show in
-                if show {
-                    appState.showingSubscriptions = false
-                    appState.selectedTabRaw = SidebarTab.subscriptions.rawValue
-                }
-            }
             .overlay(alignment: .bottom) {
-                if let toast = appState.toast {
-                    ToastBannerView(toast: toast)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 16)
+                Group {
+                    if let toast = appState.toast {
+                        ToastBannerView(toast: toast)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 16)
+                    }
                 }
+                .animation(reduceMotion ? nil : TiziMotion.smooth, value: appState.toast?.id)
             }
-            .animation(reduceMotion ? nil : TiziMotion.smooth, value: appState.toast?.id)
     }
 
     @ViewBuilder
@@ -130,7 +126,8 @@ struct MainWindowView: View {
         let inactive = controlActiveState == .inactive
         return List(selection: tabSelection) {
             sidebarItem(.overview)
-            sidebarItem(.connections)
+            ConnectionsSidebarRow(inactive: inactive)
+                .tag(SidebarTab.connections)
             sidebarItem(.diagnosis)
             Section {
                 sidebarItem(.nodes)
@@ -207,7 +204,7 @@ struct MainWindowView: View {
                 .accessibilityLabel(L10n.tr("Tizi 快捷面板"))
                 .help(L10n.tr("打开快捷控制面板"))
                 .popover(isPresented: $quickPanel, arrowEdge: .trailing) {
-                    MenuBarPopoverView()
+                    MenuBarPopoverView(showsToastOverlay: false)
                         .environment(\.locale, appState.settings.language.locale)
                         .environment(\.tiziFrostedGlass, frostedGlass)
                 }
@@ -228,7 +225,6 @@ struct MainWindowView: View {
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(inactive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.tiziAccent))
         }
-        .badge(tab == .connections && appState.connectionStatus.isConnected ? appState.connectionSummary.activeCount : 0)
         .padding(.vertical, 5)
         .tag(tab)
     }
@@ -304,5 +300,22 @@ struct MainWindowView: View {
                 connectBtn
             }
         }
+    }
+}
+
+private struct ConnectionsSidebarRow: View {
+    @Environment(AppState.self) private var appState
+    let inactive: Bool
+
+    var body: some View {
+        Label {
+            Text(SidebarTab.connections.title)
+        } icon: {
+            Image(systemName: SidebarTab.connections.symbol)
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(inactive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.tiziAccent))
+        }
+        .badge(appState.connectionStatus.isConnected ? appState.activeConnectionCount : 0)
+        .padding(.vertical, 5)
     }
 }

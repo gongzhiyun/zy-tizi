@@ -50,12 +50,15 @@ public struct TrafficLedgerData: Codable, Equatable, Sendable {
     }
 
     public mutating func recordRoutes(proxy: Int64, direct: Int64, on date: Date) {
-        guard proxy + direct > 0 else { return }
+        let safeProxy = max(0, proxy)
+        let safeDirect = max(0, direct)
+        guard safeProxy + safeDirect > 0 else { return }
         let key = Self.dayKey(for: date)
         var rec = daily[key] ?? DailyTrafficRecord()
-        rec.observedProxy = (rec.observedProxy ?? 0) + proxy
-        rec.observedDirect = (rec.observedDirect ?? 0) + direct
+        rec.observedProxy = (rec.observedProxy ?? 0) + safeProxy
+        rec.observedDirect = (rec.observedDirect ?? 0) + safeDirect
         daily[key] = rec
+        pruneOldEntries(referenceDate: date)
     }
 
     private mutating func pruneOldEntries(referenceDate: Date) {
@@ -95,6 +98,7 @@ public struct ActivitySnapshot: Sendable {
 
     public init(items: [ActiveConnectionItem], previous: [String: Int64], since: Date?, now: Date) {
         timestamp = now
+        let elapsed = since.map { now.timeIntervalSince($0) } ?? 0
         for item in items {
             let name = item.application
             let total = item.upload + item.download
@@ -106,8 +110,13 @@ public struct ActivitySnapshot: Sendable {
             } else {
                 delta = 0
             }
-            let elapsed = now.timeIntervalSince(since ?? now)
-            let rate = elapsed > 0 ? Int64(Double(delta) / elapsed) : 0
+            let rate: Int64
+            if elapsed >= 0.25 && delta > 0 {
+                let rawRate = Double(delta) / elapsed
+                rate = rawRate.isFinite ? Int64(min(rawRate, Double(Int64.max / 2))) : 0
+            } else {
+                rate = 0
+            }
             var app = apps[name] ?? ApplicationTraffic(id: name, bundlePath: item.appBundlePath)
             app.count += 1
             app.rate += rate

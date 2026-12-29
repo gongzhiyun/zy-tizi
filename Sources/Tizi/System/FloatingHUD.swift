@@ -8,6 +8,7 @@ final class FloatingHUDController {
     static let shared = FloatingHUDController()
 
     private var panel: NSPanel?
+    private var hostingView: NSHostingView<FloatingHUDView>?
     private var hideTask: Task<Void, Never>?
     private var showGeneration = 0
 
@@ -20,13 +21,21 @@ final class FloatingHUDController {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         let content = FloatingHUDView(symbol: symbol, title: title, subtitle: subtitle, tint: tint)
-        let hosting = NSHostingView(rootView: content)
+        let hosting: NSHostingView<FloatingHUDView>
+        if let existingHosting = hostingView {
+            existingHosting.rootView = content
+            existingHosting.invalidateIntrinsicContentSize()
+            hosting = existingHosting
+        } else {
+            let created = NSHostingView(rootView: content)
+            hostingView = created
+            hosting = created
+        }
         let size = hosting.fittingSize
 
         let targetPanel: NSPanel
         if let existing = panel {
             targetPanel = existing
-            existing.contentView = hosting
         } else {
             let p = NSPanel(
                 contentRect: NSRect(origin: .zero, size: size),
@@ -46,7 +55,11 @@ final class FloatingHUDController {
             targetPanel = p
         }
 
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
+        let pointer = NSEvent.mouseLocation
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        if let screen = targetScreen {
             let visible = screen.visibleFrame
             let x = visible.midX - size.width / 2
             let finalY = visible.maxY - size.height - 20

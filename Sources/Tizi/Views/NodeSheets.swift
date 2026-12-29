@@ -6,15 +6,9 @@ import TiziCore
 struct ImportLinksSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var inputText = ""
+    @State private var previewCount = 0
+    @State private var previewSubscriptionCount = 0
     let onImport: (String) -> Void
-
-    private var previewCount: Int {
-        ShareLinkParser.parse(text: inputText).count
-    }
-
-    private var previewSubscriptionCount: Int {
-        ShareLinkParser.extractSubscriptionURLs(from: inputText).count
-    }
 
     private var hasValidInput: Bool {
         previewCount > 0 || previewSubscriptionCount > 0
@@ -88,6 +82,26 @@ struct ImportLinksSheet: View {
         }
         .padding(20)
         .frame(width: 480)
+        .task(id: inputText) {
+            let snapshot = inputText
+            guard !snapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                previewCount = 0
+                previewSubscriptionCount = 0
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let counts = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let nodes = ShareLinkParser.parse(text: snapshot).count
+                    let subs = ShareLinkParser.extractSubscriptionURLs(from: snapshot).count
+                    continuation.resume(returning: (nodes, subs))
+                }
+            }
+            guard !Task.isCancelled else { return }
+            previewCount = counts.0
+            previewSubscriptionCount = counts.1
+        }
     }
 }
 
@@ -102,6 +116,7 @@ struct NodeEditorSheet: View {
     @State private var server: String
     @State private var port: String
     @State private var credential: String // uuid or password
+    @State private var tuicPassword: String
     @State private var method: String
     @State private var flow: String
     @State private var transport: TransportType
@@ -135,6 +150,7 @@ struct NodeEditorSheet: View {
         _server = State(initialValue: node?.server ?? "")
         _port = State(initialValue: node.map { String($0.port) } ?? "443")
         _credential = State(initialValue: node?.uuid ?? node?.password ?? "")
+        _tuicPassword = State(initialValue: node?.protocolType == .tuic ? (node?.password ?? "") : "")
         _method = State(initialValue: node?.method ?? "aes-256-gcm")
         _flow = State(initialValue: node?.flow ?? "")
         _transport = State(initialValue: node?.transport ?? .raw)
@@ -142,7 +158,7 @@ struct NodeEditorSheet: View {
         _hostHeader = State(initialValue: node?.wsHost ?? node?.httpHost ?? "")
         _tlsMode = State(initialValue: node?.tlsMode ?? .reality)
         _sni = State(initialValue: node?.sni ?? "")
-        _fingerprint = State(initialValue: node?.fingerprint ?? "chrome")
+        _fingerprint = State(initialValue: node?.fingerprint ?? (node == nil ? "chrome" : ""))
         _realityPublicKey = State(initialValue: node?.realityPublicKey ?? "")
         _realityShortId = State(initialValue: node?.realityShortId ?? "")
         _allowInsecure = State(initialValue: node?.allowInsecure ?? false)
@@ -165,6 +181,14 @@ struct NodeEditorSheet: View {
 
     private var usesUUID: Bool {
         protocolType == .vless || protocolType == .vmess || protocolType == .tuic
+    }
+
+    private var supportsTLSOptions: Bool {
+        protocolType == .vless || protocolType == .vmess || protocolType == .trojan
+    }
+
+    private var isQUICProtocol: Bool {
+        protocolType == .hysteria2 || protocolType == .tuic
     }
 
     private var derivedClientPublicKey: String? {
@@ -325,6 +349,17 @@ struct NodeEditorSheet: View {
                         )
                     }
 
+                    if protocolType == .tuic {
+                        LabeledContent(L10n.tr("密码")) {
+                            SecretInputField(
+                                placeholder: L10n.tr("输入密码（可选）"),
+                                text: $tuicPassword,
+                                isRevealed: $revealSecrets,
+                                monospaced: false
+                            )
+                        }
+                    }
+
                     if protocolType == .shadowsocks {
                         TextField(L10n.tr("加密方式"), text: $method)
                     }
@@ -333,7 +368,7 @@ struct NodeEditorSheet: View {
                         TextField(L10n.tr("Flow（如 xtls-rprx-vision）"), text: $flow)
                     }
 
-                    if protocolType == .vless || protocolType == .vmess || protocolType == .trojan {
+                    if supportsTLSOptions {
                         Picker(L10n.tr("传输方式"), selection: $transport) {
                             ForEach(TransportType.allCases) { t in
                                 Text(t.displayName).tag(t)
@@ -354,10 +389,12 @@ struct NodeEditorSheet: View {
                         }
                     }
 
-                    if tlsMode != .none || protocolType == .hysteria2 || protocolType == .tuic {
+                    if (supportsTLSOptions && tlsMode != .none) || isQUICProtocol || (protocolType == .http && tlsMode == .tls) {
                         TextField("SNI / Server Name", text: $sni)
-                        TextField(L10n.tr("uTLS 指纹 (chrome / safari)"), text: $fingerprint)
-                        if tlsMode == .reality {
+                        if supportsTLSOptions {
+                            TextField(L10n.tr("uTLS 指纹 (chrome / safari)"), text: $fingerprint)
+                        }
+                        if supportsTLSOptions && tlsMode == .reality {
                             TextField("Reality Public Key", text: $realityPublicKey)
                             TextField("Reality Short ID", text: $realityShortId)
                         }
@@ -373,6 +410,14 @@ struct NodeEditorSheet: View {
                     port = String(WireGuardHelper.defaultPort)
                 } else if oldValue == .wireguard && port == String(WireGuardHelper.defaultPort) {
                     port = "443"
+                }
+                switch newValue {
+                case .vless:
+                    if tlsMode == .none { tlsMode = .reality }
+                case .vmess, .trojan, .hysteria2, .tuic:
+                    tlsMode = .tls
+                case .shadowsocks, .socks, .http, .wireguard:
+                    tlsMode = .none
                 }
             }
             .onChange(of: wgPrivateKey) { _, _ in
@@ -466,22 +511,34 @@ struct NodeEditorSheet: View {
             node.wireguardReserved = WireGuardHelper.parseReserved(wgReserved)
             node.wireguardDNS = WireGuardHelper.parseStringList(wgDNS)
         } else {
+            let effectiveTLSMode: TLSMode
+            if isQUICProtocol {
+                effectiveTLSMode = .tls
+            } else if supportsTLSOptions {
+                effectiveTLSMode = tlsMode
+            } else if protocolType == .http {
+                effectiveTLSMode = tlsMode == .tls ? .tls : .none
+            } else {
+                effectiveTLSMode = .none
+            }
+            let effectiveTransport = supportsTLSOptions ? transport : .raw
+
             node.uuid = usesUUID ? credential.nonEmpty : nil
-            node.password = usesUUID ? nil : credential.nonEmpty
+            node.password = protocolType == .tuic ? tuicPassword.nonEmpty : (usesUUID ? nil : credential.nonEmpty)
             node.method = protocolType == .shadowsocks ? method.nonEmpty : nil
             node.flow = protocolType == .vless ? flow.nonEmpty : nil
-            node.transport = transport
-            node.wsPath = (transport == .ws || transport == .httpupgrade) ? path.nonEmpty : nil
-            node.wsHost = (transport == .ws || transport == .httpupgrade) ? hostHeader.nonEmpty : nil
-            node.grpcServiceName = transport == .grpc ? path.nonEmpty : nil
-            node.httpPath = transport == .http ? path.nonEmpty : nil
-            node.httpHost = transport == .http ? hostHeader.nonEmpty : nil
-            node.tlsMode = (protocolType == .hysteria2 || protocolType == .tuic) ? .tls : tlsMode
-            node.sni = sni.nonEmpty
-            node.fingerprint = fingerprint.nonEmpty
-            node.realityPublicKey = tlsMode == .reality ? realityPublicKey.nonEmpty : nil
-            node.realityShortId = tlsMode == .reality ? realityShortId.nonEmpty : nil
-            node.allowInsecure = allowInsecure
+            node.transport = effectiveTransport
+            node.wsPath = (effectiveTransport == .ws || effectiveTransport == .httpupgrade) ? path.nonEmpty : nil
+            node.wsHost = (effectiveTransport == .ws || effectiveTransport == .httpupgrade) ? hostHeader.nonEmpty : nil
+            node.grpcServiceName = effectiveTransport == .grpc ? path.nonEmpty : nil
+            node.httpPath = effectiveTransport == .http ? path.nonEmpty : nil
+            node.httpHost = effectiveTransport == .http ? hostHeader.nonEmpty : nil
+            node.tlsMode = effectiveTLSMode
+            node.sni = effectiveTLSMode != .none ? sni.nonEmpty : nil
+            node.fingerprint = (supportsTLSOptions && effectiveTLSMode != .none) ? fingerprint.nonEmpty : nil
+            node.realityPublicKey = (supportsTLSOptions && effectiveTLSMode == .reality) ? realityPublicKey.nonEmpty : nil
+            node.realityShortId = (supportsTLSOptions && effectiveTLSMode == .reality) ? realityShortId.nonEmpty : nil
+            node.allowInsecure = effectiveTLSMode != .none ? allowInsecure : false
 
             node.wireguardPrivateKey = nil
             node.wireguardPublicKey = nil
@@ -516,6 +573,7 @@ struct NodeQRCodeSheet: View {
     var onCopyConf: (() -> Void)? = nil
 
     @State private var wgFormat: WireGuardQRFormat = .conf
+    @State private var qrImage: NSImage?
 
     private var isWireGuardConfMode: Bool {
         node.protocolType == .wireguard && wgFormat == .conf
@@ -530,13 +588,13 @@ struct NodeQRCodeSheet: View {
 
     private static let ciContext = CIContext()
 
-    private var qrImage: NSImage? {
+    private static func renderQRImage(payload: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(qrPayload.utf8)
+        filter.message = Data(payload.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        guard let cgImage = Self.ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
+        guard let cgImage = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: 220, height: 220))
     }
 
@@ -610,6 +668,9 @@ struct NodeQRCodeSheet: View {
         }
         .padding(22)
         .frame(width: 332)
+        .task(id: qrPayload) {
+            qrImage = Self.renderQRImage(payload: qrPayload)
+        }
     }
 }
 

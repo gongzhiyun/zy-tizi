@@ -59,6 +59,66 @@ public enum AppResources {
         return nil
     }
 
+    public static func bundledResourceURL(
+        named name: String,
+        withExtension ext: String,
+        resourceBundleName: String = "Tizi_Tizi",
+        mainBundle: Bundle = .main,
+        workspaceRelativePath: String? = nil,
+        currentDirectoryPath: String = FileManager.default.currentDirectoryPath
+    ) -> URL? {
+        if let direct = mainBundle.url(forResource: name, withExtension: ext) {
+            return direct
+        }
+
+        let fm = FileManager.default
+        let bundleDirName = "\(resourceBundleName).bundle"
+        let fileName = ext.isEmpty ? name : "\(name).\(ext)"
+        var bundleCandidates: [URL] = []
+
+        if let resURL = mainBundle.resourceURL {
+            bundleCandidates.append(resURL.appendingPathComponent(bundleDirName, isDirectory: true))
+        }
+        bundleCandidates.append(mainBundle.bundleURL.appendingPathComponent(bundleDirName, isDirectory: true))
+        if let execURL = mainBundle.executableURL {
+            let execDir = execURL.deletingLastPathComponent()
+            bundleCandidates.append(execDir.appendingPathComponent(bundleDirName, isDirectory: true))
+            let resourcesDir = execDir.deletingLastPathComponent().appendingPathComponent("Resources", isDirectory: true)
+            bundleCandidates.append(resourcesDir.appendingPathComponent(bundleDirName, isDirectory: true))
+        }
+
+        for bundleURL in bundleCandidates {
+            if let url = Bundle(url: bundleURL)?.url(forResource: name, withExtension: ext) {
+                return url
+            }
+            for relative in ["Contents/Resources/\(fileName)", fileName] {
+                let candidate = bundleURL.appendingPathComponent(relative)
+                if fm.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+        }
+
+        if let execURL = mainBundle.executableURL {
+            let directInResources = execURL
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Resources/\(fileName)")
+            if fm.fileExists(atPath: directInResources.path) {
+                return directInResources
+            }
+        }
+
+        if let relative = workspaceRelativePath?.nonEmpty {
+            let fallback = URL(fileURLWithPath: currentDirectoryPath).appendingPathComponent(relative)
+            if fm.fileExists(atPath: fallback.path) {
+                return fallback
+            }
+        }
+
+        return nil
+    }
+
     public static func resolveSingBoxPath(customOverride: String) -> String {
         if let custom = customOverride.nonEmpty {
             return custom
@@ -101,11 +161,14 @@ public enum AppResources {
         let attrs = try? fm.attributesOfItem(atPath: cnPath)
         let modDate = attrs?[.modificationDate] as? Date
 
-        if !customDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           cnPath.hasPrefix(customDirectory) {
-            return (true, L10n.tr("自定义规则目录"), modDate)
+        if let trimmedCustom = customDirectory.nonEmpty {
+            let prefix = trimmedCustom.hasSuffix("/") ? trimmedCustom : trimmedCustom + "/"
+            if cnPath.hasPrefix(prefix) {
+                return (true, L10n.tr("自定义规则目录"), modDate)
+            }
         }
-        if cnPath.hasPrefix(userRulesDirectory.path) {
+        let userPrefix = userRulesDirectory.path.hasSuffix("/") ? userRulesDirectory.path : userRulesDirectory.path + "/"
+        if cnPath.hasPrefix(userPrefix) {
             return (true, L10n.tr("已在线更新"), modDate)
         }
         return (true, L10n.tr("应用内置规则"), modDate)

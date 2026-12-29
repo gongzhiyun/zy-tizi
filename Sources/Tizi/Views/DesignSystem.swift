@@ -30,17 +30,36 @@ extension Color {
 }
 
 struct TiziLogo: View {
-    private static let mark = NSImage(contentsOf: Bundle.module.url(forResource: "Tizi", withExtension: "svg")!)!
+    private static let mark: NSImage? = AppResources
+        .bundledResourceURL(
+            named: "Tizi",
+            withExtension: "svg",
+            workspaceRelativePath: "Sources/Tizi/AppIcon.icon/Assets/Tizi.svg"
+        )
+        .flatMap(NSImage.init(contentsOf:))
     @Environment(\.colorScheme) private var scheme
     var size: CGFloat = 30
 
     var body: some View {
-        Image(nsImage: Self.mark)
-            .renderingMode(.original)
-            .resizable()
-            .frame(width: size, height: size)
-            .brightness(scheme == .dark ? 0.12 : 0)
-            .accessibilityHidden(true)
+        Group {
+            if let mark = Self.mark {
+                Image(nsImage: mark)
+                    .renderingMode(.original)
+                    .resizable()
+            } else if let appIcon = NSImage(named: NSImage.applicationIconName) {
+                Image(nsImage: appIcon)
+                    .renderingMode(.original)
+                    .resizable()
+            } else {
+                Image(systemName: "network")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(Color.tiziAccent)
+            }
+        }
+        .frame(width: size, height: size)
+        .brightness(scheme == .dark ? 0.12 : 0)
+        .accessibilityHidden(true)
     }
 }
 
@@ -452,10 +471,6 @@ enum RegionFormatter {
             return (flag, name)
         }
         return (title.contains(flag) ? nil : flag, title)
-    }
-
-    static func cleanTitle(_ node: ProxyNode, hidden: Bool) -> String {
-        nodeLabel(node, hidden: hidden).title
     }
 
     static func label(for flag: String) -> String {
@@ -962,7 +977,7 @@ struct LatencyPill: View {
             .disabled(isTesting)
             .accessibilityHint(L10n.tr("重新测试延迟"))
             .help(node.lastTestedAt.map {
-                let time = $0.formatted(date: .abbreviated, time: .standard)
+                let time = Formatters.dateTime($0, date: .abbreviated, time: .standard)
                 return L10n.tr("HTTPS 延迟 · \(time) · 点击重测", "HTTPS latency · \(time) · Click to retest")
             } ?? L10n.tr("点击测速"))
         } else {
@@ -980,21 +995,81 @@ struct TrafficSparklineView: View {
     var compact = false
     var duration: TimeInterval?
     var downloadOnly = false
+    var showsCursor = true
+
+    private static func computePeak(_ samples: [TrafficSample], compact: Bool) -> Int64 {
+        let floor: Int64 = compact ? 1 : 16 * 1024
+        var peak = floor
+        for sample in samples {
+            let v = max(sample.downBytesPerSec, sample.upBytesPerSec)
+            if v > peak { peak = v }
+        }
+        return peak
+    }
+
+    static func downsamplePreservingPeaks(_ samples: [TrafficSample], maxPoints: Int) -> [TrafficSample] {
+        guard samples.count > maxPoints, maxPoints >= 4 else { return samples }
+        var result: [TrafficSample] = []
+        result.reserveCapacity(maxPoints)
+        result.append(samples[0])
+        let innerSlots = maxPoints - 2
+        let innerCount = samples.count - 2
+        let bucketSize = Double(innerCount) / Double(innerSlots)
+        for slot in 0..<innerSlots {
+            let start = 1 + Int(Double(slot) * bucketSize)
+            let end = min(samples.count - 1, max(start + 1, 1 + Int(Double(slot + 1) * bucketSize)))
+            var maxUp: Int64 = 0
+            var maxDown: Int64 = 0
+            var mid = start
+            var bestScore: Int64 = -1
+            for i in start..<end {
+                let s = samples[i]
+                if s.upBytesPerSec > maxUp { maxUp = s.upBytesPerSec }
+                if s.downBytesPerSec > maxDown { maxDown = s.downBytesPerSec }
+                let score = max(s.downBytesPerSec, s.upBytesPerSec)
+                if score >= bestScore {
+                    bestScore = score
+                    mid = i
+                }
+            }
+            result.append(TrafficSample(
+                id: samples[mid].id,
+                timestamp: samples[mid].timestamp,
+                upBytesPerSec: maxUp,
+                downBytesPerSec: maxDown
+            ))
+        }
+        result.append(samples[samples.count - 1])
+        return result
+    }
 
     var body: some View {
+        let peak = Self.computePeak(samples, compact: compact)
+        let inspectedSample = (showsCursor ? inspectedIndex : nil).flatMap { idx in
+            idx < samples.count ? samples[idx] : nil
+        }
+
         Canvas { context, size in
             let insetX: CGFloat = compact ? 3 : 4
             let top: CGFloat = compact ? 4 : 6
             let bottom = size.height - (compact ? 4 : 6)
             let right = size.width - insetX
-            let peak = max(compact ? 1 : 16 * 1024, samples.map { max($0.downBytesPerSec, $0.upBytesPerSec) }.max() ?? 0)
-            let step = (right - insetX) / CGFloat(max(1, samples.count - 1))
+            let maxBuckets = max(120, Int(size.width / 2))
+            let plotted = Self.downsamplePreservingPeaks(samples, maxPoints: maxBuckets)
+            let endTimestamp = samples.last?.timestamp
+            let step = (right - insetX) / CGFloat(max(1, plotted.count - 1))
 
-            func x(_ index: Int) -> CGFloat {
-                if let duration, let end = samples.last?.timestamp {
-                    return right - (right - insetX) * end.timeIntervalSince(samples[index].timestamp) / duration
+            func xForSample(_ sample: TrafficSample, index: Int, count: Int) -> CGFloat {
+                if let duration, let end = endTimestamp {
+                    return right - (right - insetX) * end.timeIntervalSince(sample.timestamp) / duration
                 }
-                return samples.count == 1 ? right : insetX + CGFloat(index) * step
+                return count == 1 ? right : insetX + CGFloat(index) * (right - insetX) / CGFloat(max(1, count - 1))
+            }
+            func x(_ index: Int) -> CGFloat {
+                if let duration, let end = endTimestamp {
+                    return right - (right - insetX) * end.timeIntervalSince(plotted[index].timestamp) / duration
+                }
+                return plotted.count == 1 ? right : insetX + CGFloat(index) * step
             }
             func y(_ value: Int64) -> CGFloat {
                 bottom - CGFloat(value) / CGFloat(peak) * (bottom - top)
@@ -1003,7 +1078,6 @@ struct TrafficSparklineView: View {
             if !compact {
                 var grid = Path()
                 for row in 0...2 {
-                    // Skip middle dashed line when empty so the centered empty-state caption is never struck through.
                     if samples.isEmpty && row == 1 { continue }
                     let offset = bottom - (bottom - top) * CGFloat(row) / 2
                     grid.move(to: CGPoint(x: insetX, y: offset))
@@ -1016,17 +1090,18 @@ struct TrafficSparklineView: View {
                 )
             }
 
-            guard !samples.isEmpty else { return }
+            guard !plotted.isEmpty else { return }
 
-            if let index = inspectedIndex, index < samples.count {
+            if let inspected = inspectedSample, let idx = inspectedIndex {
+                let cursorX = xForSample(inspected, index: idx, count: samples.count)
                 var cursor = Path()
-                cursor.move(to: CGPoint(x: x(index), y: top))
-                cursor.addLine(to: CGPoint(x: x(index), y: bottom))
+                cursor.move(to: CGPoint(x: cursorX, y: top))
+                cursor.addLine(to: CGPoint(x: cursorX, y: bottom))
                 context.stroke(cursor, with: .color(Color.primary.opacity(0.26)), lineWidth: 1)
             }
 
             func draw(_ field: KeyPath<TrafficSample, Int64>, color: Color, width: CGFloat, showCompactTip: Bool) {
-                let points = samples.enumerated().map { index, sample in
+                let points = plotted.enumerated().map { index, sample in
                     CGPoint(x: x(index), y: y(sample[keyPath: field]))
                 }
                 func tangent(_ i: Int) -> CGFloat {
@@ -1039,11 +1114,11 @@ struct TrafficSparklineView: View {
                 for i in 1..<points.count {
                     let a = points[i - 1]
                     let b = points[i]
-                    let step = b.x - a.x
+                    let dx = b.x - a.x
                     line.addCurve(
                         to: b,
-                        control1: CGPoint(x: a.x + step / 3, y: a.y + tangent(i - 1) / 3),
-                        control2: CGPoint(x: b.x - step / 3, y: b.y - tangent(i) / 3)
+                        control1: CGPoint(x: a.x + dx / 3, y: a.y + tangent(i - 1) / 3),
+                        control2: CGPoint(x: b.x - dx / 3, y: b.y - tangent(i) / 3)
                     )
                 }
 
@@ -1055,7 +1130,7 @@ struct TrafficSparklineView: View {
                     area,
                     with: .linearGradient(
                         Gradient(stops: [
-                            .init(color: color.opacity(compact ? 0.20 : 0.20), location: 0.0),
+                            .init(color: color.opacity(0.20), location: 0.0),
                             .init(color: color.opacity(compact ? 0.05 : 0.06), location: 0.65),
                             .init(color: color.opacity(0.0), location: 1.0)
                         ]),
@@ -1079,8 +1154,14 @@ struct TrafficSparklineView: View {
                     return
                 }
 
-                if let idx = inspectedIndex ?? (points.isEmpty ? nil : points.count - 1), idx < points.count {
-                    let pt = points[idx]
+                guard showsCursor else { return }
+                let pt: CGPoint?
+                if let inspected = inspectedSample, let idx = inspectedIndex {
+                    pt = CGPoint(x: xForSample(inspected, index: idx, count: samples.count), y: y(inspected[keyPath: field]))
+                } else {
+                    pt = points.last
+                }
+                if let pt {
                     let dot = CGRect(origin: pt, size: .zero)
                     context.fill(Path(ellipseIn: dot.insetBy(dx: -5.5, dy: -5.5)), with: .color(color.opacity(0.18)))
                     context.fill(Path(ellipseIn: dot.insetBy(dx: -3.8, dy: -3.8)), with: .color(Color.tiziCardBackground))

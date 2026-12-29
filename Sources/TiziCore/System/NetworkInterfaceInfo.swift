@@ -267,9 +267,9 @@ public enum NetworkInterfaceInspector {
             let stateIPv6 = values["State:/Network/Service/\(id)/IPv6"]
             let stateDNS = values["State:/Network/Service/\(id)/DNS"]
 
-            guard let bsdName = nonEmpty(stateIPv4?["InterfaceName"] as? String)
-                ?? nonEmpty(stateIPv6?["InterfaceName"] as? String)
-                ?? nonEmpty(ifaceSetup?["DeviceName"] as? String),
+            guard let bsdName = (stateIPv4?["InterfaceName"] as? String)?.nonEmpty
+                ?? (stateIPv6?["InterfaceName"] as? String)?.nonEmpty
+                ?? (ifaceSetup?["DeviceName"] as? String)?.nonEmpty,
                 !isVirtualBSD(bsdName) else { continue }
 
             if isLinkExplicitlyDown(bsdName: bsdName, values: values) { continue }
@@ -293,11 +293,11 @@ public enum NetworkInterfaceInspector {
             }
 
             let hw = hardwarePorts[bsdName]
-            let displayName = nonEmpty(service["UserDefinedName"] as? String)
-                ?? nonEmpty(ifaceSetup?["UserDefinedName"] as? String)
+            let displayName = (service["UserDefinedName"] as? String)?.nonEmpty
+                ?? (ifaceSetup?["UserDefinedName"] as? String)?.nonEmpty
                 ?? hw?.localizedName
                 ?? bsdName
-            let hardwareName = hw?.localizedName ?? nonEmpty(ifaceSetup?["UserDefinedName"] as? String)
+            let hardwareName = hw?.localizedName ?? (ifaceSetup?["UserDefinedName"] as? String)?.nonEmpty
             let kind = resolveKind(
                 hardwareType: hw?.interfaceType,
                 setupHardware: ifaceSetup?["Hardware"] as? String,
@@ -309,8 +309,8 @@ public enum NetworkInterfaceInspector {
             let ipv6 = globalIPv6List
             let subnetMask = (stateIPv4?["SubnetMasks"] as? [String])?.first(where: { !$0.isEmpty })
                 ?? (values["State:/Network/Interface/\(bsdName)/IPv4"]?["SubnetMasks"] as? [String])?.first(where: { !$0.isEmpty })
-            let router = nonEmpty(stateIPv4?["Router"] as? String)
-                ?? nonEmpty(stateIPv6?["Router"] as? String)
+            let router = (stateIPv4?["Router"] as? String)?.nonEmpty
+                ?? (stateIPv6?["Router"] as? String)?.nonEmpty
             let dns = (stateDNS?["ServerAddresses"] as? [String] ?? []).filter { !$0.isEmpty }
 
             seenBSDs.insert(bsdName)
@@ -354,7 +354,7 @@ public enum NetworkInterfaceInspector {
                 fallbackKind: preferredBSDNames.contains(bsd) ? fallbackKind : .other
             )
             let router = (bsd == primaryGlobalInterface)
-                ? (nonEmpty(globalIPv4?["Router"] as? String) ?? nonEmpty(globalIPv6?["Router"] as? String))
+                ? ((globalIPv4?["Router"] as? String)?.nonEmpty ?? (globalIPv6?["Router"] as? String)?.nonEmpty)
                 : nil
             seenBSDs.insert(bsd)
             candidates.append(NetworkInterfaceDetail(
@@ -401,7 +401,7 @@ public enum NetworkInterfaceInspector {
             ipv4Addresses: rawPrimary.ipv4Addresses,
             subnetMask: rawPrimary.subnetMask,
             ipv6Addresses: rawPrimary.ipv6Addresses,
-            router: rawPrimary.router ?? ((rawPrimary.bsdName == primaryGlobalInterface) ? nonEmpty(globalIPv4?["Router"] as? String) : nil),
+            router: rawPrimary.router ?? ((rawPrimary.bsdName == primaryGlobalInterface) ? (globalIPv4?["Router"] as? String)?.nonEmpty : nil),
             dnsServers: rawPrimary.dnsServers.isEmpty ? globalDNS : rawPrimary.dnsServers,
             macAddress: rawPrimary.macAddress,
             isPrimary: true
@@ -508,11 +508,5 @@ public enum NetworkInterfaceInspector {
             return .wiredEthernet
         }
         return fallbackKind
-    }
-
-    private static func nonEmpty(_ string: String?) -> String? {
-        guard let trimmed = string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty else { return nil }
-        return trimmed
     }
 }

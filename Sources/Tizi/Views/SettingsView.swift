@@ -415,7 +415,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(appState.rulesStatusLabel)
                         if let date = appState.rulesUpdatedAt {
-                            let formatted = date.formatted(date: .abbreviated, time: .shortened)
+                            let formatted = Formatters.dateTime(date, date: .abbreviated, time: .shortened)
                             Text(L10n.tr("每周自动更新 · \(formatted)", "Auto-updates weekly · \(formatted)"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -431,55 +431,8 @@ struct SettingsView: View {
                 appState.openDataDirectoryInFinder()
             }
 
-            DisclosureGroup(L10n.tr("运行日志（\(appState.logs.count)）", "Runtime Logs (\(appState.logs.count))"), isExpanded: $showLogs) {
-                HStack(spacing: 8) {
-                    Text(
-                        appState.logs.isEmpty
-                            ? L10n.tr("暂无输出")
-                            : L10n.tr("最近 \(appState.logs.count) 行内核日志", "Last \(appState.logs.count) core log lines")
-                    )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L10n.tr("复制")) {
-                        appState.copyToClipboard(appState.logs.joined(separator: "\n"), toastText: L10n.tr("已复制运行日志"))
-                    }
-                    .controlSize(.small)
-                    .disabled(appState.logs.isEmpty)
-                    Button(L10n.tr("清空")) {
-                        appState.clearLogs()
-                    }
-                    .controlSize(.small)
-                    .disabled(appState.logs.isEmpty)
-                }
-                .padding(.top, 4)
-
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        if appState.logs.isEmpty {
-                            Text(L10n.tr("暂无日志"))
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(Array(appState.logs.enumerated()), id: \.offset) { _, line in
-                                Text(line)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(logLineColor(line))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                    .padding(8)
-                }
-                .frame(height: 180)
-                .background(Color.tiziTextBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.tiziSeparator.opacity(0.7), lineWidth: 0.5)
-                }
-            }
-            .id("logs")
+            RuntimeLogsDisclosure(isExpanded: $showLogs)
+                .id("logs")
         }
     }
 
@@ -543,17 +496,6 @@ struct SettingsView: View {
         }
         appState.settings.mixedPort = port
         appState.saveSettings()
-    }
-
-    private func logLineColor(_ line: String) -> Color {
-        let upper = line.uppercased()
-        if upper.contains("FATAL") || upper.contains("ERROR") {
-            return .red
-        }
-        if upper.contains("WARN") {
-            return .orange
-        }
-        return .primary
     }
 
     private func pickFile(directoriesOnly: Bool, completion: (String) -> Void) {
@@ -647,7 +589,7 @@ struct RulesView: View {
                         .padding(20)
                         .tiziInsetGroup(cornerRadius: 16)
                     } else {
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             ForEach(domains, id: \.self) { domain in
                                 HStack {
                                     Label(appState.settings.hideServerAddress ? L10n.tr("已隐藏地址") : domain, systemImage: "globe")
@@ -759,12 +701,12 @@ struct DomainPicker: View {
         let domain = host.lowercased()
         let current = appState.settings.domainRoutes[domain]
         Menu {
-            option(nil, current: current)
-            option(.direct, current: current)
-            option(.proxy, current: current)
+            option(nil, title: appState.routeTitle(nil), current: current)
+            option(.direct, title: appState.routeTitle(.direct), current: current)
+            option(.proxy, title: appState.routeTitle(.proxy), current: current)
             Divider()
             ForEach(appState.nodes) { node in
-                option(.node(node.id), current: current, latency: node.latencyMs)
+                option(.node(node.id), title: appState.nodeTitle(node), current: current, latency: node.latencyMs)
             }
         } label: {
             TiziMenuPillLabel(
@@ -779,9 +721,9 @@ struct DomainPicker: View {
         .help(L10n.tr("为这个域名和子域名指定线路"))
     }
 
-    private func option(_ route: DomainRoute?, current: DomainRoute?, latency: Int? = nil) -> some View {
+    private func option(_ route: DomainRoute?, title: String, current: DomainRoute?, latency: Int? = nil) -> some View {
         let delay = latency.map { $0 > 0 ? "  ·  \($0) ms" : L10n.tr("  ·  超时") } ?? ""
-        let name = appState.routeTitle(route) + delay
+        let name = title + delay
         return Button {
             guard route != current else { return }
             undo = DomainChange(domain: host.lowercased(), previous: current)
@@ -859,10 +801,13 @@ private struct WebsiteRulesView: View {
                 Button(L10n.tr("取消")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(L10n.tr("完成")) {
-                    appState.settings.customDirectDomains = parseDomainList(direct)
-                    appState.settings.customProxyDomains = parseDomainList(proxy)
-                    for domain in appState.settings.customDirectDomains + appState.settings.customProxyDomains {
-                        appState.settings.domainNodes[domain.lowercased()] = nil
+                    let directList = parseDomainList(direct)
+                    let directSet = Set(directList)
+                    let proxyList = parseDomainList(proxy).filter { !directSet.contains($0) }
+                    appState.settings.customDirectDomains = directList
+                    appState.settings.customProxyDomains = proxyList
+                    for domain in directList + proxyList {
+                        appState.settings.domainNodes[domain] = nil
                     }
                     appState.settings.serviceRoutes = services
                     appState.saveSettings()
@@ -918,8 +863,71 @@ private struct WebsiteRulesView: View {
     }
 }
 
+private struct RuntimeLogsDisclosure: View {
+    @Environment(AppState.self) private var appState
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        let entries = appState.logs
+        DisclosureGroup(L10n.tr("运行日志（\(entries.count)）", "Runtime Logs (\(entries.count))"), isExpanded: $isExpanded) {
+            HStack(spacing: 8) {
+                Text(
+                    entries.isEmpty
+                        ? L10n.tr("暂无输出")
+                        : L10n.tr("最近 \(entries.count) 行内核日志", "Last \(entries.count) core log lines")
+                )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(L10n.tr("复制")) {
+                    appState.copyToClipboard(entries.map(\.text).joined(separator: "\n"), toastText: L10n.tr("已复制运行日志"))
+                }
+                .controlSize(.small)
+                .disabled(entries.isEmpty)
+                Button(L10n.tr("清空")) {
+                    appState.clearLogs()
+                }
+                .controlSize(.small)
+                .disabled(entries.isEmpty)
+            }
+            .padding(.top, 4)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if entries.isEmpty {
+                        Text(L10n.tr("暂无日志"))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(entries) { entry in
+                            Text(entry.text)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(entry.isError ? .red : (entry.isWarning ? .orange : .primary))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(8)
+            }
+            .frame(height: 180)
+            .background(Color.tiziTextBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.tiziSeparator.opacity(0.7), lineWidth: 0.5)
+            }
+        }
+    }
+}
+
 private func parseDomainList(_ raw: String) -> [String] {
-    raw.components(separatedBy: CharacterSet(charactersIn: ",\n;，"))
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty }
+    var seen = Set<String>()
+    var result: [String] = []
+    for part in raw.components(separatedBy: CharacterSet(charactersIn: ",\n;，")) {
+        let normalized = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normalized.isEmpty, seen.insert(normalized).inserted {
+            result.append(normalized)
+        }
+    }
+    return result
 }

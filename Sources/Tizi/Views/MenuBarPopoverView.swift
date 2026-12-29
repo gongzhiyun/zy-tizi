@@ -5,8 +5,10 @@ import TiziCore
 struct MenuBarPopoverView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var showsToastOverlay = true
     @State private var showNodeDetails = false
 
     var body: some View {
@@ -23,13 +25,17 @@ struct MenuBarPopoverView: View {
         .padding(14)
         .frame(width: 342)
         .overlay(alignment: .bottom) {
-            if let toast = appState.toast {
-                ToastBannerView(toast: toast)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 44)
+            if showsToastOverlay {
+                Group {
+                    if let toast = appState.toast {
+                        ToastBannerView(toast: toast)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 44)
+                    }
+                }
+                .animation(reduceMotion ? nil : TiziMotion.smooth, value: appState.toast?.id)
             }
         }
-        .animation(reduceMotion ? nil : TiziMotion.smooth, value: appState.toast?.id)
     }
 
     private var headerSection: some View {
@@ -107,6 +113,7 @@ struct MenuBarPopoverView: View {
                 Button(L10n.tr("日志")) {
                     appState.openLogsInSettings()
                     openMainWindow()
+                    dismiss()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
@@ -273,6 +280,7 @@ struct MenuBarPopoverView: View {
     private func openMain(_ tab: SidebarTab) {
         appState.selectedTabRaw = tab.rawValue
         openMainWindow()
+        dismiss()
     }
 
     private func openMainWindow() {

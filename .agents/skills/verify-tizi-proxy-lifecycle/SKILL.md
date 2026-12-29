@@ -42,10 +42,10 @@ Run the sync check first to see whether covered Swift code changed since this mo
 
 | Covered File | Covered Functions | Verified SHA-256 |
 | :--- | :--- | :--- |
-| [AppState.swift](../../../../Sources/Tizi/State/AppState.swift) | `finishLaunch`, `connect`, `startCore`, `clearSystemProxyBeforeStopping`, `endSession`, `disconnect`, `cleanupBeforeQuit`, `handleUnexpectedCoreExit`, `recoverCore`, `replaceCore`, `setSystemProxy` | `a7e229f15e73cfe363b5037166c32a21e5cbca06b59f3d622ebd1f88784f4fd0` |
-| [SystemProxyManager.swift](../../../../Sources/TiziCore/System/SystemProxyManager.swift) | `recoverIfNeeded`, `enable`, `disable`, `updatePreferences` | `fcd466cbcab20f072e2b9da8d029331752d6c6cde4614665f730ca95527a0b7e` |
+| [AppState.swift](../../../../Sources/Tizi/State/AppState.swift) | `finishLaunch`, `connect`, `startCore`, `clearSystemProxyBeforeStopping`, `endSession`, `disconnect`, `cleanupBeforeQuit`, `handleUnexpectedCoreExit`, `recoverCore`, `replaceCore`, `setSystemProxy` | `b65c32f81a3db3fcceba73c8f464fadb654197c8d872a0239c602385e71b07dd` |
+| [SystemProxyManager.swift](../../../../Sources/TiziCore/System/SystemProxyManager.swift) | `recoverIfNeeded`, `enable`, `disable`, `updatePreferences` | `ce5b64ad0bb52af7363b787262a03326cabc2585e1112b59fd3b0f595bfe0656` |
 | [main.swift](../../../../Sources/TiziProxyHelper/main.swift) | `listener(_:shouldAcceptNewConnection:)`, `enable`, `disable`, `restore(for:releaseOnFailure:)` | `5ea42aa0ca6b357cc900c603587e805e1e6595cbfb1657cfef6e922f3e38f6a6` |
-| [SingBoxProcessManager.swift](../../../../Sources/TiziCore/Engine/SingBoxProcessManager.swift) | `start`, `launch`, `stop`, `stopAsync`, `terminationHandler` | `fdf0c1649f2604eaf85568e3615a391730ad0fbd99bd4a791d3fa979b2b809b2` |
+| [SingBoxProcessManager.swift](../../../../Sources/TiziCore/Engine/SingBoxProcessManager.swift) | `start`, `launch`, `stop`, `stopAsync`, `terminationHandler` | `1b7e67a12049a518478e60197bc4fe31a633a4c929abff693ddcd9f4fd36cecf` |
 
 ## When To Run This Check
 

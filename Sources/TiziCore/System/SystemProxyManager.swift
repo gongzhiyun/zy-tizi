@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 import SystemConfiguration
@@ -12,6 +13,23 @@ package protocol ProxyHelperProtocol {
 package enum ProxyHelper {
     package static let appID = "com.tizi.client"
     package static let serviceID = appID + ".proxy"
+    package static let plistRelativePath = "Contents/Library/LaunchDaemons/\(serviceID).plist"
+    package static let executableRelativePath = "Contents/MacOS/TiziProxyHelper"
+
+    package static func bundleFingerprint(appBundleURL: URL = Bundle.main.bundleURL) -> String? {
+        let executableURL = appBundleURL.appendingPathComponent(executableRelativePath)
+        let plistURL = appBundleURL.appendingPathComponent(plistRelativePath)
+        guard let executableData = try? Data(contentsOf: executableURL),
+              let plistData = try? Data(contentsOf: plistURL),
+              !executableData.isEmpty, !plistData.isEmpty else {
+            return nil
+        }
+        var hasher = SHA256()
+        hasher.update(data: executableData)
+        hasher.update(data: Data([0]))
+        hasher.update(data: plistData)
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
 
     // Only trust the matching executable signed by our own Apple developer team.
     package static func requirement(for identifier: String) -> String? {
@@ -41,8 +59,8 @@ package final class ProxyHelperClient {
 
     deinit { connection.invalidate() }
 
-    package func enable(port: Int, services: [String], bypassDomains: [String]) -> [String] {
-        request { $0.enable(port: port, services: services, bypassDomains: bypassDomains, reply: $1) } ?? []
+    package func enable(port: Int, services: [String], bypassDomains: [String]) -> [String]? {
+        request { $0.enable(port: port, services: services, bypassDomains: bypassDomains, reply: $1) }
     }
 
     package func disable() -> Bool {
@@ -55,7 +73,9 @@ package final class ProxyHelperClient {
     ) -> Value? {
         let result = OSAllocatedUnfairLock<Value?>(initialState: nil)
         let done = DispatchSemaphore(value: 0)
-        let proxy = connection.remoteObjectProxyWithErrorHandler { _ in done.signal() } as! ProxyHelperProtocol
+        guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in done.signal() }) as? ProxyHelperProtocol else {
+            return nil
+        }
         send(proxy) { value in
             result.withLock { $0 = value }
             done.signal()
@@ -126,25 +146,28 @@ public final class SystemProxyManager: @unchecked Sendable {
         targetServices().map(\.serviceName)
     }
 
-    public func currentPrimaryStatus() -> NetworkServiceProxyStatus? {
-        targetServices().first
-    }
-
     private func targetServices() -> [NetworkServiceProxyStatus] {
         // Read names and live addresses in the same snapshot, including during a handoff.
         let global = "Setup:/Network/Global/IPv4"
-        let patterns = ["Setup:/Network/Service/[^/]+(/Proxies)?$", "State:/Network/Service/[^/]+/IPv4$"]
+        let patterns = ["Setup:/Network/Service/[^/]+(/Proxies|/Interface)?$", "State:/Network/Service/[^/]+/IPv4$"]
         guard let store = SCDynamicStoreCreate(nil, "Tizi" as CFString, nil, nil),
               let values = SCDynamicStoreCopyMultiple(store, [global] as CFArray, patterns as CFArray) as? [String: [String: Any]],
               let order = values[global]?["ServiceOrder"] as? [String] else { return [] }
 
         let ignored = ["wg-", "utun", "tailscale", "clash", "vpn", "sing-box", "v2ray"]
+        let ignoredTypes: Set<String> = ["vpn", "ppp", "ipsec"]
+        let ignoredDevices = ["utun", "ppp", "ipsec", "wg"]
         var candidates: [NetworkServiceProxyStatus] = []
         var active: [NetworkServiceProxyStatus] = []
         for id in order {
             guard let service = values["Setup:/Network/Service/\(id)"], service["__INACTIVE__"] == nil,
                   let name = service["UserDefinedName"] as? String,
                   !ignored.contains(where: name.lowercased().hasPrefix) else { continue }
+            if let iface = values["Setup:/Network/Service/\(id)/Interface"] {
+                if let type = (iface["Type"] as? String)?.lowercased(), ignoredTypes.contains(type) { continue }
+                if let device = (iface["DeviceName"] as? String)?.lowercased(),
+                   ignoredDevices.contains(where: device.hasPrefix) { continue }
+            }
             let proxies = values["Setup:/Network/Service/\(id)/Proxies"]
             let status = NetworkServiceProxyStatus(serviceName: name, enabled: proxies?["HTTPEnable"] as? Int == 1,
                                                    host: proxies?["HTTPProxy"] as? String, port: proxies?["HTTPPort"] as? Int)
