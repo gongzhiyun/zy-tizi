@@ -15,7 +15,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="License MITNC-1.1"></a>
 </p>
 
-Tizi 是原生 macOS 代理客户端，不依赖外部客户端或额外运行环境。`Tizi.app` 内置 `sing-box` 核心与分流规则库，并将所有个人配置和运行数据保存在 `~/Library/Application Support/Tizi/`。
+Tizi 是原生 macOS 代理客户端，不依赖外部客户端或额外运行环境。`Tizi.app` 内置 `sing-box` 核心与分流规则库，并将个人配置保存在 `~/Library/Application Support/Tizi/`。
 
 ## 功能特性
 
@@ -26,7 +26,7 @@ Tizi 在 macOS 14.0 及以上版本提供以下核心能力：
 - **网络活动与网卡详情。** 查看实时流量曲线、应用级速率、延迟监测以及今日与本月流量统计。状态栏显示当前活跃物理网卡与接口名，例如 `VOS_5G en8` 或 `Wi-Fi en0`。点击状态栏可查看 IPv4 与 IPv6 地址、子网掩码、默认网关、DNS 服务器、MAC 地址以及其他活跃物理网卡，开启**隐私模式**时这些字段会自动打码。
 - **智能分流与网站诊断。** 在**智能分流**、**全局代理**和**全部直连**三种模式之间切换。HTTPS 连接反复失败时，Tizi 会自动对比直连与代理路径，并将临时选路覆盖缓存 30 分钟。应用还提供连通性检测、网站选路诊断、Cloudflare 吞吐测速、自定义域名与服务规则，以及可选的广告与追踪域名拦截。如需关闭本地 DNS 识别或直连探测，请在**设置**中展开**高级设置**，关闭**使用本地 DNS 识别国内服务**或**允许直连探测**。
 - **九种代理协议与原生 WireGuard。** 支持 VLESS（含 Reality 与 Vision）、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、WireGuard、SOCKS5 和 HTTP。对于 WireGuard，Tizi 支持导入与导出 `.conf` 文件、解析 `wireguard://` 链接、`wg://` 链接和 Clash YAML，并可生成 Curve25519 密钥对。它还能生成兼容官方 WireGuard 客户端的二维码，并在不重启核心的情况下与其他协议热切换。
-- **系统代理与 TUN 模式。** 使用 `Apple Development` 证书签名的构建内置 `TiziProxyHelper`（基于 `SMAppService` 与 XPC）。崩溃恢复日志会在断开、退出或异常崩溃后还原 macOS 系统代理设置。TUN 模式通过虚拟网卡接管系统流量与 `curl`、`git`、`ssh`、`npm`、`brew`、`docker` 等终端工具。断开连接或退出应用时，父进程 PID 与锁文件看门狗自动停止提权核心并清理路由，无需二次授权。
+- **系统代理与 TUN 模式。** 系统代理和内置 TUN 核心共用一次授权。TUN 通过虚拟网卡接管应用与终端工具的网络流量。断开连接、退出应用或应用崩溃时，辅助服务会还原系统代理设置或停止 TUN 核心。
 - **订阅管理与隐私控制。** 支持定时更新订阅、展示流量与到期状态、批量 HTTPS 延迟测速，以及导出和恢复配置备份。你还可以开启**隐私模式**或**全局快捷键**。启用全局快捷键后，按 `⌃⌥T` 开关代理，按 `⌃⌥M` 切换分流模式。
 
 ## 安装 Tizi
@@ -86,11 +86,20 @@ Tizi 在 macOS 14.0 及以上版本提供以下核心能力：
 
 ## 系统代理与 TUN 授权
 
-系统代理的授权行为取决于应用包的签名方式：
+把 Tizi 放入**应用程序**文件夹。首次使用系统代理或内置 TUN 核心时，按提示启用辅助服务。也可以在**设置 → 高级设置 → 系统代理与 TUN 辅助服务**中提前启用。
 
-- **Ad-Hoc 签名构建。** GitHub Releases 与 `--adhoc` 构建不包含 `TiziProxyHelper`，**设置**中不会显示**系统代理辅助服务**。每次 Tizi 更改系统代理时，macOS 会弹出交互授权窗口。
-- **证书签名构建。** 当本机钥匙串中存在 `Apple Development` 证书时，`./scripts/build-app.sh` 会自动打包并签名 `TiziProxyHelper`。首次使用前，打开 macOS **系统设置**，选择**通用**，打开**登录项与扩展**，并允许 Tizi 在后台运行。随后在 Tizi 中打开**设置**，展开**高级设置**，确认**系统代理辅助服务**显示为**已启用**。之后 Tizi 会自动设置并还原系统代理，无需反复弹窗授权。
-- **TUN 模式。** 开启 TUN 连接时，macOS 会弹出一次管理员授权，支持触控 ID 或管理员密码。断开连接或退出应用时，看门狗会自动停止提权后的 `sing-box` 进程并清理路由，无需再次授权。
+- **GitHub Releases 和 `--adhoc` 构建**会请求管理员授权，安装与当前版本绑定的辅助服务和内置核心。同一构建下，断开重连、切换模式、重启应用或重启 Mac 都可复用授权。更换构建后需为新版本重新授权。
+- **证书签名构建**使用 macOS 的后台项目管理。首次注册后，在**系统设置 → 通用 → 登录项与扩展**中允许 Tizi 在后台运行。如果首次连接 TUN 时跳转到了系统设置，授权后返回 Tizi 重新连接。
+- **自定义核心**每次启动 TUN 时仍需单独授权。要复用授权，请在高级设置的 `sing-box` 一栏点击**恢复默认**。
+
+如需移除 Ad-Hoc 版安装的辅助服务，先断开连接并退出 Tizi，再在终端执行以下命令。下次使用系统代理或内置 TUN 时会重新请求授权。
+
+```bash
+sudo launchctl bootout system/com.tizi.client.proxy.adhoc
+sudo rm -f /Library/LaunchDaemons/com.tizi.client.proxy.adhoc.plist \
+  /Library/PrivilegedHelperTools/com.tizi.client.proxy.adhoc \
+  /Library/PrivilegedHelperTools/com.tizi.client.proxy.adhoc.sing-box
+```
 
 ## 发布新版本
 

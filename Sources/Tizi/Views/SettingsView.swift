@@ -166,7 +166,7 @@ struct SettingsView: View {
                     settingsLabel(L10n.tr("TUN 虚拟网卡"), symbol: "shield.lefthalf.filled", color: .indigo)
                 }
                 .disabled(appState.connectionStatus.isConnecting)
-                .help(L10n.tr("接管应用和终端流量，连接时需要 macOS 授权"))
+                .help(L10n.tr("内置核心与系统代理共用一次授权，自定义核心每次连接都需要授权"))
 
                 LabeledContent {
                     Toggle("", isOn: preference(\.adBlockEnabled))
@@ -279,7 +279,7 @@ struct SettingsView: View {
             ))
 
             if appState.proxyHelperStatus != .notFound {
-                LabeledContent(L10n.tr("系统代理辅助服务")) {
+                LabeledContent(L10n.tr("系统代理与 TUN 辅助服务")) {
                     if appState.proxyHelperStatus == .enabled {
                         Label(L10n.tr("已启用"), systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)

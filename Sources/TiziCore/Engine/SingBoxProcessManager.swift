@@ -19,9 +19,9 @@ public enum SingBoxProcessError: LocalizedError, Sendable {
                 "Local port \(port) is already in use. Choose another port in Settings or stop the app using it."
             )
         case .authorizationCancelled:
-            return L10n.tr("已取消管理员授权，未开启 TUN 模式")
+            return L10n.tr("已取消授权")
         case .authorizationFailed(let detail):
-            return L10n.tr("无法获取 TUN 管理员权限：\(detail)", "Failed to acquire TUN administrator privileges: \(detail)")
+            return L10n.tr("管理员授权失败：\(detail)", "Administrator authorization failed: \(detail)")
         case .startTimeout(let detail):
             return L10n.tr("sing-box 启动超时：\(detail)", "sing-box startup timed out: \(detail)")
         case .processExited(let code, let detail):
@@ -34,6 +34,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var outputPipe: Pipe?
+    private var tunHelper: ProxyHelperClient?
     private var elevatedLockURL: URL?
     private var elevatedPidURL: URL?
     private var elevatedLogURL: URL?
@@ -66,7 +67,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
 
     public var isRunning: Bool {
         lock.withLock {
-            if let proc = process, proc.isRunning {
+            if tunHelper != nil || process?.isRunning == true {
                 return true
             }
             if let pidURL = elevatedPidURL, let pid = Self.readPidFile(pidURL) {
@@ -347,14 +348,58 @@ public final class SingBoxProcessManager: @unchecked Sendable {
             throw error
         }
 
+        return try await waitForStart(clashAPIPort: clashAPIPort, clashAPISecret: clashAPISecret, process: proc)
+    }
+
+    package func startTun(config: Data, mixedPort: Int, clashAPIPort: Int, clashAPISecret: String) async throws -> ClashAPIClient {
+        await stopAsync()
+        try Task.checkCancellation()
+        guard Self.isPortAvailable(mixedPort) else { throw SingBoxProcessError.portInUse(mixedPort) }
+        guard let helper = ProxyHelperClient() else {
+            throw SingBoxProcessError.authorizationFailed(L10n.tr("无法验证辅助服务的签名"))
+        }
+        let pipe = Pipe()
+        lock.withLock {
+            tunHelper = helper
+            outputPipe = pipe
+            logByteBuffer.removeAll(keepingCapacity: false)
+        }
+        // Only sing-box keeps the write end after startup. EOF also reports a
+        // crash without polling a user-editable PID file.
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard let self else { return }
+            if !data.isEmpty {
+                self.ingestLogData(data)
+                return
+            }
+            handle.readabilityHandler = nil
+            self.flushLogBuffer()
+            let callback = self.lock.withLock { () -> (@Sendable (Int32) -> Void)? in
+                guard self.outputPipe?.fileHandleForReading === handle else { return nil }
+                self.outputPipe = nil
+                self.tunHelper = nil
+                return self._onUnexpectedExit
+            }
+            callback?(1)
+        }
+        let started = helper.startTun(config: config, output: pipe.fileHandleForWriting)
+        try? pipe.fileHandleForWriting.close()
+        guard started else {
+            await stopAsync()
+            throw SingBoxProcessError.authorizationFailed(L10n.tr("辅助服务未能启动 TUN，请检查后台运行权限"))
+        }
+        return try await waitForStart(clashAPIPort: clashAPIPort, clashAPISecret: clashAPISecret, process: nil)
+    }
+
+    private func waitForStart(clashAPIPort: Int, clashAPISecret: String, process: Process?) async throws -> ClashAPIClient {
         let api = ClashAPIClient(port: clashAPIPort, secret: clashAPISecret)
         do {
-            for _ in 0..<35 {
+            for _ in 0..<(process == nil ? 45 : 35) {
                 try Task.checkCancellation()
-                if !proc.isRunning {
-                    await stopAsync()
+                if !(process?.isRunning ?? isRunning) {
                     let tail = recentLogs().suffix(4).joined(separator: " | ")
-                    throw SingBoxProcessError.processExited(proc.terminationStatus, tail.isEmpty ? L10n.tr("请检查节点配置") : tail)
+                    throw SingBoxProcessError.processExited(process?.terminationStatus ?? 1, tail.isEmpty ? L10n.tr("请检查节点配置") : tail)
                 }
                 if await api.healthCheck() {
                     return api
@@ -371,8 +416,7 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         throw SingBoxProcessError.startTimeout(tail.isEmpty ? L10n.tr("Clash API 未响应") : tail)
     }
 
-    /// Starts sing-box with macOS Administrator Privileges (Touch ID / password dialog) for TUN mode,
-    /// managed by an automatic parent-PID & lock-file watchdog so disconnecting or quitting requires ZERO extra prompts.
+    /// Custom binaries and development builds require explicit approval on each launch.
     public func startElevated(
         binaryPath: String,
         configURL: URL,
@@ -441,25 +485,15 @@ public final class SingBoxProcessManager: @unchecked Sendable {
 
         // Trigger standard macOS administrator authorization dialog (Touch ID / password)
         let shellCmd = "\(Self.shellQuote(scriptURL.path)) </dev/null >/dev/null 2>&1 &"
-        let escapedForAppleScript = shellCmd
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
         let authPrompt = L10n.tr(
             "Tizi 需要管理员权限以创建 TUN 虚拟网卡，接管终端及全局网络流量。",
             "Tizi needs administrator privileges to create a TUN interface and route terminal and system traffic."
         )
-        let appleScript = """
-        do shell script "\(escapedForAppleScript)" with administrator privileges with prompt "\(authPrompt)"
-        """
-
-        let authResult = await runOSAScript(appleScript)
-        if authResult.exitCode != 0 {
+        do {
+            try await Self.runAsAdministrator(shellCmd, prompt: authPrompt)
+        } catch {
             try? fm.removeItem(at: lockURL)
-            let errLower = authResult.stderr.lowercased()
-            if errLower.contains("user canceled") || errLower.contains("-128") || errLower.contains("已取消") {
-                throw SingBoxProcessError.authorizationCancelled
-            }
-            throw SingBoxProcessError.authorizationFailed(authResult.stderr.nonEmpty ?? L10n.tr("授权失败"))
+            throw error
         }
 
         lock.withLock {
@@ -504,9 +538,11 @@ public final class SingBoxProcessManager: @unchecked Sendable {
     }
 
     public func stop() {
-        let (target, lockURL, pidURL, monTask): (Process?, URL?, URL?, Task<Void, Never>?) = lock.withLock {
+        let (target, helper, lockURL, pidURL, monTask) = lock.withLock {
             let p = process
             process = nil
+            let helper = tunHelper
+            tunHelper = nil
             outputPipe?.fileHandleForReading.readabilityHandler = nil
             outputPipe = nil
             let l = elevatedLockURL
@@ -516,9 +552,10 @@ public final class SingBoxProcessManager: @unchecked Sendable {
             elevatedPidURL = nil
             elevatedLogURL = nil
             elevatedMonitorTask = nil
-            return (p, l, pid, m)
+            return (p, helper, l, pid, m)
         }
 
+        helper?.stopTun()
         monTask?.cancel()
 
         // 1. Stop elevated TUN sing-box via lock-file removal (watchdog cleanly SIGTERMs root sing-box)
@@ -538,7 +575,11 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         }
 
         // 2. Stop standard non-elevated sing-box child process
-        guard let target, target.isRunning else { return }
+        if let target { Self.terminate(target) }
+    }
+
+    package static func terminate(_ target: Process) {
+        guard target.isRunning else { return }
         target.terminate()
 
         let deadline = Date().addingTimeInterval(1.2)
@@ -606,12 +647,17 @@ public final class SingBoxProcessManager: @unchecked Sendable {
         }
     }
 
-    private func runOSAScript(_ source: String) async -> (exitCode: Int32, stderr: String) {
-        await withCheckedContinuation { continuation in
+    static func runAsAdministrator(_ command: String, prompt: String) async throws {
+        let source = """
+        on run argv
+            do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)
+        end run
+        """
+        let (status, stderr): (Int32, String) = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                proc.arguments = ["-e", source]
+                proc.arguments = ["-e", source, command, prompt]
                 let errPipe = Pipe()
                 proc.standardOutput = FileHandle.nullDevice
                 proc.standardError = errPipe
@@ -626,6 +672,11 @@ public final class SingBoxProcessManager: @unchecked Sendable {
                 }
             }
         }
+        guard status != 0 else { return }
+        if stderr.contains("-128") || stderr.localizedCaseInsensitiveContains("user canceled") || stderr.contains("已取消") {
+            throw SingBoxProcessError.authorizationCancelled
+        }
+        throw SingBoxProcessError.authorizationFailed(stderr.nonEmpty ?? L10n.tr("授权失败"))
     }
 
     public static func shellQuote(_ value: String) -> String {

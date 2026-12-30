@@ -970,6 +970,7 @@ public final class AppState {
         let apiPort = SingBoxProcessManager.findAvailablePort(preferred: settings.clashAPIPort)
         let apiSecret = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24)
         let wantsTUN = settings.tunEnabled
+        let useTunHelper = wantsTUN && settings.isUsingBundledCore && currentProxyHelperStatus != .notFound
 
         do {
             let adaptive = settings.adaptiveRoutingEnabled
@@ -981,17 +982,27 @@ public final class AppState {
                 settings: settings,
                 clashAPIPort: apiPort,
                 clashAPISecret: String(apiSecret),
-                cacheFilePath: wantsTUN ? store.tunCacheDBURL.path : store.cacheDBURL.path,
+                cacheFilePath: useTunHelper ? nil : (wantsTUN ? store.tunCacheDBURL.path : store.cacheDBURL.path),
                 adaptiveRuleDirectory: adaptive?.directory
             )
             let configData = try SingBoxConfigBuilder.buildJSONData(options: options, appManagedSelection: true)
-            let configURL = try store.writeRuntimeConfig(configData)
-
             let api: ClashAPIClient
-            if wantsTUN {
+            if useTunHelper {
+                guard await prepareTunHelper() else {
+                    clearRunningConfiguration()
+                    connectionStatus = .disconnected
+                    return
+                }
+                api = try await processManager.startTun(
+                    config: configData,
+                    mixedPort: settings.mixedPort,
+                    clashAPIPort: apiPort,
+                    clashAPISecret: String(apiSecret)
+                )
+            } else if wantsTUN {
                 api = try await processManager.startElevated(
                     binaryPath: settings.effectiveSingBoxPath,
-                    configURL: configURL,
+                    configURL: try store.writeRuntimeConfig(configData),
                     mixedPort: settings.mixedPort,
                     clashAPIPort: apiPort,
                     clashAPISecret: String(apiSecret),
@@ -1000,7 +1011,7 @@ public final class AppState {
             } else {
                 api = try await processManager.start(
                     binaryPath: settings.effectiveSingBoxPath,
-                    configURL: configURL,
+                    configURL: try store.writeRuntimeConfig(configData),
                     mixedPort: settings.mixedPort,
                     clashAPIPort: apiPort,
                     clashAPISecret: String(apiSecret)
@@ -1807,6 +1818,7 @@ public final class AppState {
     // MARK: - System Proxy
 
     private var currentProxyHelperStatus: SMAppService.Status {
+        if ProxyHelper.usesAdHocInstallation { return AdHocProxyHelper.status }
         let status = proxyService.status
         // A bundled daemon can have no background-item record before its first registration.
         if status == .notFound, FileManager.default.fileExists(atPath: Bundle.main.bundleURL
@@ -1821,7 +1833,7 @@ public final class AppState {
     }
 
     private var needsProxyHelperRefresh: Bool {
-        guard proxyHelperStatus == .enabled, isInstalledInApplications else {
+        guard !ProxyHelper.usesAdHocInstallation, proxyHelperStatus == .enabled, isInstalledInApplications else {
             return false
         }
         if UserDefaults.standard.integer(forKey: "registeredProxyHelperRevision") < proxyHelperRevision {
@@ -1846,10 +1858,27 @@ public final class AppState {
         if let existing = helperRefreshTask {
             return await existing.value
         }
-        guard !isSystemProxyEnabled else { return false }
+        guard !isSystemProxyEnabled, !isTunActive else { return false }
         let task = Task<Bool, Never> { @MainActor [weak self] in
             guard let self else { return false }
             defer { self.helperRefreshTask = nil }
+            if ProxyHelper.usesAdHocInstallation {
+                do {
+                    if self.currentProxyHelperStatus == .notRegistered {
+                        try await AdHocProxyHelper.install()
+                    }
+                    self.refreshProxyHelper()
+                    if self.proxyHelperStatus == .requiresApproval {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                    return self.proxyHelperStatus == .enabled
+                } catch SingBoxProcessError.authorizationCancelled {
+                    self.showToast(L10n.tr("已取消授权"), symbol: "info.circle.fill")
+                } catch {
+                    self.showToast(error.localizedDescription, isError: true)
+                }
+                return false
+            }
             do {
                 try await self.proxyService.unregister()
                 for _ in 0..<10 {
@@ -1950,6 +1979,14 @@ public final class AppState {
     }
 
     func setUpProxyHelper() {
+        if ProxyHelper.usesAdHocInstallation {
+            if currentProxyHelperStatus == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            } else {
+                Task { await refreshRegisteredProxyHelper() }
+            }
+            return
+        }
         if currentProxyHelperStatus == .notRegistered {
             do {
                 try proxyService.register()
@@ -1973,6 +2010,20 @@ public final class AppState {
         if proxyHelperStatus == .requiresApproval {
             SMAppService.openSystemSettingsLoginItems()
         }
+    }
+
+    private func prepareTunHelper() async -> Bool {
+        if let helperRefreshTask { return await helperRefreshTask.value }
+        refreshProxyHelper()
+        if proxyHelperStatus == .enabled { return true }
+        if ProxyHelper.usesAdHocInstallation, proxyHelperStatus == .notRegistered {
+            return await refreshRegisteredProxyHelper()
+        }
+        setUpProxyHelper()
+        if proxyHelperStatus == .requiresApproval {
+            showToast(L10n.tr("请允许 Tizi 在后台运行，然后重新连接 TUN"), symbol: "lock")
+        }
+        return proxyHelperStatus == .enabled
     }
 
     private func waitForProxyApproval() {
@@ -2023,7 +2074,10 @@ public final class AppState {
                     return
                 }
                 proxyHelperStatus = currentProxyHelperStatus
-                if proxyHelperStatus == .notRegistered, isInstalledInApplications {
+                if proxyHelperStatus == .notRegistered, ProxyHelper.usesAdHocInstallation {
+                    scheduleHelperRecovery(silent: silent)
+                    return
+                } else if proxyHelperStatus == .notRegistered, isInstalledInApplications {
                     setUpProxyHelper()
                 } else if proxyHelperStatus == .requiresApproval && !silent {
                     SMAppService.openSystemSettingsLoginItems()
@@ -2037,7 +2091,7 @@ public final class AppState {
                 if proxyHelperStatus == .enabled {
                     proxyHelper = ProxyHelperClient()
                     guard proxyHelper != nil else {
-                        showToast(L10n.tr("无法验证系统代理辅助服务的签名"), isError: true)
+                        showToast(L10n.tr("无法验证辅助服务的签名"), isError: true)
                         return
                     }
                 }
@@ -2058,7 +2112,8 @@ public final class AppState {
             guard !services.isEmpty else {
                 if proxyHelper != nil {
                     if !isSystemProxyEnabled { proxyHelper = nil }
-                    if helperTransportFailed, allowHelperRecovery, !isSystemProxyEnabled, isInstalledInApplications {
+                    if helperTransportFailed, allowHelperRecovery, !isSystemProxyEnabled,
+                       !ProxyHelper.usesAdHocInstallation, isInstalledInApplications {
                         scheduleHelperRecovery(silent: silent)
                         return
                     }

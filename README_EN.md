@@ -15,7 +15,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="License MITNC-1.1"></a>
 </p>
 
-Tizi is a native macOS proxy client with no external runtime dependencies. It bundles the `sing-box` core and routing rule sets inside `Tizi.app`, and it stores all user data in `~/Library/Application Support/Tizi/`.
+Tizi is a native macOS proxy client with no external runtime dependencies. It bundles the `sing-box` core and routing rule sets inside `Tizi.app`, and it stores your settings in `~/Library/Application Support/Tizi/`.
 
 ## Features
 
@@ -26,7 +26,7 @@ Tizi provides these core capabilities on macOS 14.0 and later:
 - **Network activity and interface inspector.** View real-time traffic charts, per-app rates, latency telemetry, and daily or monthly usage summaries. The status bar shows the active physical network interface, such as `VOS_5G en8` or `Wi-Fi en0`. Click it to inspect IPv4 and IPv6 addresses, subnet mask, router, DNS servers, MAC address, and other active interfaces. **Privacy Mode** masks these values.
 - **Smart routing and diagnostics.** Switch between **Smart Routing**, **Global Proxy**, and **Direct Only** modes. After repeated HTTPS failures, Tizi compares direct and proxy paths and caches the temporary override for 30 minutes. It also includes connectivity checks, website route diagnosis, Cloudflare throughput tests, custom domain and service rules, and optional ad and tracker blocking. You can disable **Use Local DNS for Domestic Services** or **Allow Direct Probing** in **Settings** under **Advanced Settings**.
 - **Nine proxy protocols and native WireGuard.** Tizi supports VLESS with Reality and Vision, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS5, and HTTP. For WireGuard, Tizi imports and exports `.conf` files, parses `wireguard://` links, `wg://` links, and Clash YAML, and generates Curve25519 key pairs. It also creates QR codes compatible with the official WireGuard app and switches between WireGuard and other protocols without a core restart.
-- **System proxy and TUN mode.** Builds signed with an `Apple Development` certificate bundle `TiziProxyHelper`, an `SMAppService` XPC helper. A recovery journal restores macOS proxy settings after a disconnect, quit, or crash. TUN mode routes system traffic and terminal tools such as `curl`, `git`, `ssh`, `npm`, `brew`, and `docker` through a virtual interface. A parent-PID and lock-file watchdog stops the core when you disconnect or quit, with no second prompt.
+- **System Proxy and TUN mode.** One approval covers both System Proxy and the built-in TUN core. TUN routes traffic from apps and terminal tools through a virtual interface. When you disconnect, quit, or the app crashes, the helper restores your proxy settings or stops the TUN core.
 - **Subscriptions and privacy controls.** Schedule subscription updates, track traffic and expiration status, and run batch HTTPS latency tests. You can also export or restore configuration backups, turn on **Privacy Mode**, and enable **Global Shortcuts**. When enabled, `⌃⌥T` toggles the proxy and `⌃⌥M` switches routing modes.
 
 ## Install Tizi
@@ -86,11 +86,20 @@ Follow these steps to build `Tizi.app` from source:
 
 ## Authorize system proxy and TUN mode
 
-System proxy authorization depends on how the app bundle is signed:
+Move Tizi to **Applications**. Follow the prompt the first time you use System Proxy or the built-in TUN core. You can also enable the helper in advance under **Settings → Advanced Settings → System Proxy and TUN Helper**.
 
-- **Ad-hoc builds.** GitHub Releases and `--adhoc` builds omit `TiziProxyHelper`, so **System Proxy Helper** does not appear in **Settings**. macOS prompts for authorization each time Tizi changes system proxy settings.
-- **Certificate-signed builds.** When your keychain has an `Apple Development` certificate, `./scripts/build-app.sh` bundles and signs `TiziProxyHelper`. First, open macOS **System Settings**, select **General**, open **Login Items & Extensions**, and allow Tizi in the background. Then open Tizi **Settings**, expand **Advanced Settings**, and confirm **System Proxy Helper** shows **Enabled**. Tizi then applies and restores system proxy settings without repeated prompts.
-- **TUN mode.** When you connect with TUN enabled, macOS prompts once for administrator approval with Touch ID or your password. When you disconnect or quit, the watchdog stops the elevated `sing-box` process and cleans up routes without another prompt.
+- **GitHub Releases and `--adhoc` builds** ask for administrator approval to install the helper and bundled core for that build. The approval covers reconnects, mode changes, app relaunches, and Mac restarts. A different build requires fresh approval.
+- **Certificate-signed builds** use macOS background items. After registration, allow Tizi to run in the background under **System Settings → General → Login Items & Extensions**. If the first TUN connection opens System Settings, reconnect in Tizi after approval.
+- **Custom cores** require separate approval each time you start TUN. In Advanced Settings, click **Reset** next to `sing-box` to use the approved built-in core.
+
+To remove the helper installed by an ad-hoc build, disconnect and quit Tizi, then run these commands in Terminal. Tizi will ask for approval the next time you use System Proxy or the built-in TUN core.
+
+```bash
+sudo launchctl bootout system/com.tizi.client.proxy.adhoc
+sudo rm -f /Library/LaunchDaemons/com.tizi.client.proxy.adhoc.plist \
+  /Library/PrivilegedHelperTools/com.tizi.client.proxy.adhoc \
+  /Library/PrivilegedHelperTools/com.tizi.client.proxy.adhoc.sing-box
+```
 
 ## Cut a release
 

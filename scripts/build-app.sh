@@ -176,11 +176,10 @@ if [[ "$FORCE_ADHOC" -eq 0 ]]; then
     IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"Apple Development: / && !chosen {print $2; chosen=1}' || true)"
   fi
 fi
+cp "$(dirname "$BIN_PATH")/$HELPER_NAME" "$MACOS_DIR/$HELPER_NAME"
 if [[ -n "$IDENTITY" ]]; then
-  codesign --force --options runtime --sign "$IDENTITY" "$RESOURCES_DIR/bin/sing-box"
   HELPER_PLIST="$CONTENTS/Library/LaunchDaemons/$HELPER_ID.plist"
   mkdir -p "$(dirname "$HELPER_PLIST")"
-  cp "$(dirname "$BIN_PATH")/$HELPER_NAME" "$MACOS_DIR/$HELPER_NAME"
   cat > "$HELPER_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -194,13 +193,14 @@ if [[ -n "$IDENTITY" ]]; then
 </plist>
 EOF
   plutil -lint "$HELPER_PLIST"
-  codesign --force --options runtime --identifier "$HELPER_ID" --sign "$IDENTITY" "$MACOS_DIR/$HELPER_NAME"
-  codesign --force --options runtime --sign "$IDENTITY" "$APP_BUNDLE"
 else
-  echo "==> Using ad-hoc signing (interactive system proxy authorization)."
-  codesign --force --sign - "$RESOURCES_DIR/bin/sing-box"
-  codesign --force --sign - "$APP_BUNDLE"
+  echo "==> Using ad-hoc signing (one-time helper installation)."
+  IDENTITY="-"
+  HELPER_ID="$HELPER_ID.adhoc"
 fi
+codesign --force --options runtime --identifier "$BUNDLE_ID.sing-box" --sign "$IDENTITY" "$RESOURCES_DIR/bin/sing-box"
+codesign --force --options runtime --identifier "$HELPER_ID" --sign "$IDENTITY" "$MACOS_DIR/$HELPER_NAME"
+codesign --force --options runtime --sign "$IDENTITY" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "==> Done! Standalone app bundle created at: $APP_BUNDLE ($APP_VERSION, build $BUILD_NUMBER)"

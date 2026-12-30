@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.5] - 2026-12-30
+
+### Changed
+
+- System Proxy and the built-in TUN core now share one administrator approval. GitHub releases install the helper on first use and reuse it across reconnects and restarts. A different ad-hoc build needs fresh approval. Custom TUN cores still require approval for each launch.
+- The helper stops the built-in TUN core when you disconnect, quit Tizi, or the app crashes.
+
+### Fixed
+
+- The System Proxy button stays green while the proxy is on, even when another window has focus.
+
 ## [1.0.4] - 2026-12-29
 
 ### Fixed

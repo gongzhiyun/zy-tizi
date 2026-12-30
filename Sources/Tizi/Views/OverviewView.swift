@@ -156,20 +156,22 @@ struct OverviewView: View {
     private var toolbarSystemProxyToggle: some View {
         let on = appState.isSystemProxyEnabled
         let disabled = appState.connectionStatus.isConnecting || !appState.connectionStatus.isConnected || appState.isTunActive
-        let active = on && controlActiveState != .inactive
         return Button {
             appState.setSystemProxy(enabled: !on)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "network")
-                    .font(.system(size: 12.5, weight: on ? .semibold : .regular))
-                    .foregroundStyle(active ? Color.tiziConnected : .secondary)
                 Text(L10n.tr("系统代理"))
-                    .font(.system(size: 12.5, weight: on ? .medium : .regular))
-                    .foregroundStyle(active ? .primary : .secondary)
             }
-            .padding(.horizontal, 2)
+            .font(.system(size: 12.5, weight: on ? .semibold : .regular))
+            .foregroundStyle(on ? (scheme == .dark ? Color.black : .white) : .secondary)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(on ? Color.tiziConnected : .clear, in: Capsule())
+            .padding(.leading, 4)
+            .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
         .disabled(disabled)
         .accessibilityLabel(L10n.tr("系统代理"))
         .accessibilityValue(on ? L10n.tr("已开启", "On") : L10n.tr("已关闭", "Off"))
