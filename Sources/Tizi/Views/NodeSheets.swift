@@ -37,7 +37,7 @@ struct ImportLinksSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: TiziLayout.sectionGap) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.tr("粘贴分享链接、订阅或配置导入"))
                     .font(.title3.weight(.semibold))
@@ -48,15 +48,12 @@ struct ImportLinksSheet: View {
             }
 
             TextEditor(text: $inputText)
-                .font(.system(size: 12, design: .monospaced))
+                .accessibilityLabel(L10n.tr("粘贴分享链接、订阅或配置导入"))
+                .font(.callout.monospaced())
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(height: 180)
-                .background(Color.tiziTextBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.tiziSeparator.opacity(0.8), lineWidth: 0.5)
-                }
+                .tiziEditorSurface()
 
             HStack {
                 if !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -64,7 +61,7 @@ struct ImportLinksSheet: View {
                         Image(systemName: hasValidInput ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                             .foregroundStyle(hasValidInput ? Color.green : Color.orange)
                         Text(previewStatusText)
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -255,8 +252,8 @@ struct NodeEditorSheet: View {
                     .font(.title3.weight(.semibold))
                 Spacer()
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, TiziLayout.pageInset)
+            .padding(.vertical, TiziLayout.sectionGap)
 
             Divider()
 
@@ -294,7 +291,7 @@ struct NodeEditorSheet: View {
                             LabeledContent(L10n.tr("本机公钥")) {
                                 HStack(spacing: 8) {
                                     Text(clientPub)
-                                        .font(.system(size: 11, design: .monospaced))
+                                        .font(.subheadline.monospaced())
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -306,10 +303,10 @@ struct NodeEditorSheet: View {
                                         copiedClientPubKey = true
                                     } label: {
                                         Image(systemName: copiedClientPubKey ? "checkmark" : "doc.on.doc")
-                                            .font(.system(size: 11))
+                                            .font(.subheadline)
                                     }
                                     .buttonStyle(.bordered)
-                                    .controlSize(.mini)
+                                    .controlSize(.small)
                                     .accessibilityLabel(L10n.tr("复制本机公钥"))
                                     .help(L10n.tr("复制本机公钥（用于填写到 WireGuard 服务端 Peer）"))
                                 }
@@ -317,14 +314,14 @@ struct NodeEditorSheet: View {
                         }
 
                         TextField(L10n.tr("本地地址 (Address，如 10.0.0.2/32)"), text: $wgLocalAddresses)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.callout.monospaced())
                         TextField(L10n.tr("MTU（可选，默认 1408）"), text: $wgMTU)
                         TextField(L10n.tr("DNS（可选，仅用于导出 .conf）"), text: $wgDNS)
                     }
 
                     Section(L10n.tr("对端节点 [Peer]")) {
                         TextField(L10n.tr("服务端公钥 (Peer PublicKey)"), text: $wgPublicKey)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.callout.monospaced())
                         LabeledContent(L10n.tr("预共享密钥（可选）")) {
                             SecretInputField(
                                 placeholder: "PresharedKey",
@@ -334,10 +331,10 @@ struct NodeEditorSheet: View {
                             )
                         }
                         TextField(L10n.tr("允许网段 (AllowedIPs)"), text: $wgAllowedIPs)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.callout.monospaced())
                         TextField(L10n.tr("心跳保活 Keepalive 秒（可选，如 25）"), text: $wgKeepalive)
                         TextField(L10n.tr("Reserved 保留字节（可选，如 1,2,3）"), text: $wgReserved)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.callout.monospaced())
                     }
                 } else {
                     LabeledContent(usesUUID ? "UUID" : L10n.tr("密码")) {
@@ -432,9 +429,10 @@ struct NodeEditorSheet: View {
                         Image(systemName: "info.circle.fill")
                             .foregroundStyle(.orange)
                         Text(hint)
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .help(hint)
                     }
                 }
                 Spacer()
@@ -448,8 +446,8 @@ struct NodeEditorSheet: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(!isValid)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, TiziLayout.pageInset)
+            .padding(.vertical, TiziLayout.sectionGap)
         }
         .frame(width: protocolType == .wireguard ? 500 : 460)
         .onAppear {
@@ -614,7 +612,7 @@ struct NodeQRCodeSheet: View {
             }
 
             if node.protocolType == .wireguard {
-                Picker("", selection: $wgFormat) {
+                Picker(L10n.tr("二维码格式", "QR Code Format"), selection: $wgFormat) {
                     ForEach(WireGuardQRFormat.allCases) { fmt in
                         Text(fmt.title).tag(fmt)
                     }
@@ -630,12 +628,9 @@ struct NodeQRCodeSheet: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 204, height: 204)
-                    .padding(14)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.tiziSeparator.opacity(0.6), lineWidth: 0.5)
-                    }
+                    .padding(TiziLayout.sectionGap)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: TiziLayout.insetRadius, style: .continuous))
+                    .accessibilityLabel(L10n.tr("节点二维码", "Node QR Code"))
             }
 
             Text(
@@ -643,7 +638,7 @@ struct NodeQRCodeSheet: View {
                     ? L10n.tr("使用官方 WireGuard App 扫码即可直接导入配置")
                     : L10n.tr("使用手机端 Shadowrocket / sing-box / v2rayNG 扫码即可导入")
             )
-            .font(.caption)
+            .font(.subheadline)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
 
@@ -666,7 +661,7 @@ struct NodeQRCodeSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(22)
+        .padding(TiziLayout.pageInset)
         .frame(width: 332)
         .task(id: qrPayload) {
             qrImage = Self.renderQRImage(payload: qrPayload)
@@ -690,19 +685,20 @@ private struct SecretInputField: View {
                 }
             }
             .labelsHidden()
-            .font(monospaced ? .system(size: 12, design: .monospaced) : .body)
+            .font(monospaced ? .callout.monospaced() : .body)
+            .accessibilityLabel(placeholder)
 
             Button {
                 isRevealed.toggle()
             } label: {
                 Image(systemName: isRevealed ? "eye.slash" : "eye")
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
+                    .frame(width: TiziLayout.controlSize, height: TiziLayout.controlSize)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HoverHighlightButtonStyle())
             .accessibilityLabel(isRevealed ? L10n.tr("隐藏凭据") : L10n.tr("显示凭据"))
-            .help(isRevealed ? L10n.tr("隐藏内容") : L10n.tr("显示内容"))
+            .help(isRevealed ? L10n.tr("隐藏凭据") : L10n.tr("显示凭据"))
         }
     }
 }

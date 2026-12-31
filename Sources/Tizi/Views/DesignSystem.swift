@@ -6,18 +6,17 @@ import TiziCore
 
 extension Color {
     static let tiziWindowBackground = Color(nsColor: .windowBackgroundColor)
+    static let tiziCanvas = Color(nsColor: .underPageBackgroundColor)
     static let tiziCardBackground = Color(nsColor: .controlBackgroundColor)
     static let tiziTextBackground = Color(nsColor: .textBackgroundColor)
     static let tiziSeparator = Color(nsColor: .separatorColor)
 
-    static let tiziControl = Color(red: 0.26, green: 0.35, blue: 0.75)
-    static let tiziAccent = adaptive(light: 0x096ACE, dark: 0x77B6FF)
-    static let tiziConnected = adaptive(light: 0x17845A, dark: 0x57DA9B)
+    static let tiziAccent = adaptive(light: 0x075EB8, dark: 0x86BFFF)
+    static let tiziError = adaptive(light: 0xB52821, dark: 0xFF948B)
+    static let tiziConnected = adaptive(light: 0x116F4D, dark: 0x57DA9B)
     static let tiziTun = adaptive(light: 0x6B54BA, dark: 0xB8A3F5)
-    static let tiziDownload = adaptive(light: 0x0973E6, dark: 0x51A6FF)
-    static let tiziUpload = adaptive(light: 0x8051CC, dark: 0xB58AFF)
-    static let tiziCanvas = adaptive(light: 0xF5F6F8, dark: 0x1C1D20)
-    static let tiziSurface = adaptive(light: 0xFFFFFF, dark: 0x292A2E)
+    static let tiziDownload = adaptive(light: 0x0964C7, dark: 0x69B2FF)
+    static let tiziUpload = adaptive(light: 0x7749C1, dark: 0xBF9BFF)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -63,11 +62,20 @@ struct TiziLogo: View {
     }
 }
 
+enum TiziLayout {
+    static let pageInset: CGFloat = 20
+    static let sectionGap: CGFloat = 16
+    static let compactGap: CGFloat = 12
+    static let cardRadius: CGFloat = 20
+    static let compactRadius: CGFloat = 16
+    static let insetRadius: CGFloat = 12
+    static let rowRadius: CGFloat = 8
+    static let controlSize: CGFloat = 28
+}
+
 enum TiziMotion {
     static let micro: Animation = .easeOut(duration: 0.12)
-    static let smooth: Animation = .snappy(duration: 0.24)
-    /// Critically damped Apple fluid spring — responsive, interruptible, zero jitter.
-    static let fluid: Animation = .spring(duration: 0.28, bounce: 0.0)
+    static let smooth: Animation = .easeInOut(duration: 0.20)
 }
 
 // MARK: - Dynamic Frosted Glass Environment & Backdrop
@@ -80,6 +88,10 @@ extension EnvironmentValues {
     var tiziFrostedGlass: Bool {
         get { self[TiziFrostedGlassKey.self] }
         set { self[TiziFrostedGlassKey.self] = newValue }
+    }
+
+    var tiziUsesGlass: Bool {
+        tiziFrostedGlass && !accessibilityReduceTransparency && colorSchemeContrast == .standard
     }
 }
 
@@ -109,13 +121,10 @@ struct VisualEffectBackdrop: NSViewRepresentable {
 struct TiziAmbientGlassWash: View {
     let status: ConnectionStatus
     let isTunActive: Bool
-    let frostedGlass: Bool
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    private var useGlass: Bool { frostedGlass && !reduceTransparency }
+    @Environment(\.tiziUsesGlass) private var useGlass
 
     private var primaryAura: Color {
         switch status {
@@ -154,36 +163,23 @@ struct TiziAmbientGlassWash: View {
                     )
                 }
 
-                // Subtle adaptive glass veil keeps contrast legible over bright or busy wallpapers.
                 Color.tiziCanvas.opacity(scheme == .dark ? 0.22 : 0.28)
-
-                // Soft connection-reactive ambient refraction glow.
                 GeometryReader { geo in
-                    let w = max(geo.size.width, 400)
-                    let h = max(geo.size.height, 400)
-                    ZStack {
-                        RadialGradient(
-                            colors: [
-                                primaryAura.opacity(scheme == .dark ? 0.14 : 0.085),
-                                primaryAura.opacity(0)
-                            ],
-                            center: .topTrailing,
-                            startRadius: 20,
-                            endRadius: max(w, h) * 0.72
-                        )
-                        RadialGradient(
-                            colors: [
-                                secondaryAura.opacity(scheme == .dark ? 0.08 : 0.055),
-                                secondaryAura.opacity(0)
-                            ],
-                            center: .bottomLeading,
-                            startRadius: 10,
-                            endRadius: max(w, h) * 0.62
-                        )
-                    }
+                    let extent = max(geo.size.width, geo.size.height, 400)
+                    RadialGradient(
+                        colors: [primaryAura.opacity(scheme == .dark ? 0.14 : 0.085), primaryAura.opacity(0)],
+                        center: .topTrailing,
+                        startRadius: 20,
+                        endRadius: extent * 0.72
+                    )
+                    RadialGradient(
+                        colors: [secondaryAura.opacity(scheme == .dark ? 0.08 : 0.055), secondaryAura.opacity(0)],
+                        center: .bottomLeading,
+                        startRadius: 10,
+                        endRadius: extent * 0.62
+                    )
                 }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.65), value: status)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.65), value: isTunActive)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.65), value: primaryAura)
             } else {
                 Color.tiziCanvas
             }
@@ -196,71 +192,61 @@ struct TiziAmbientGlassWash: View {
 
 // MARK: - Grouped content and floating controls
 
+struct TiziCardSurface: ViewModifier {
+    static let secondaryLabel = Color.primary.opacity(0.72)
+    var compact = false
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.tiziUsesGlass) private var useGlass
+
+    func body(content: Content) -> some View {
+        let radius = compact ? TiziLayout.compactRadius : TiziLayout.cardRadius
+        if #available(macOS 26.0, *), useGlass {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            let highlight = Color.white.opacity(scheme == .dark ? 0.25 : 0.85)
+            content
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [highlight, .clear, highlight],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+                }
+                .glassEffect(.regular, in: shape)
+        } else {
+            content.tiziInsetGroup(cornerRadius: radius)
+        }
+    }
+}
+
 private struct InsetGroupSurfaceModifier: ViewModifier {
-    var cornerRadius: CGFloat
-    var tint: Color?
+    let cornerRadius: CGFloat
+    let tint: Color?
+    @Environment(\.tiziUsesGlass) private var useGlass
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.tiziFrostedGlass) private var frostedGlass
-
-    private var useGlass: Bool { frostedGlass && !reduceTransparency }
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let borderOpacity = tint == nil ? 0.12 : 0.24
         content.background {
-            if useGlass {
-                ZStack {
+            ZStack {
+                if useGlass {
                     shape.fill(scheme == .dark ? .ultraThinMaterial : .thinMaterial)
-                    shape.fill(
-                        scheme == .dark
-                            ? Color.white.opacity(0.045)
-                            : Color.white.opacity(0.56)
-                    )
-                    if let tint {
-                        shape.fill(tint.opacity(scheme == .dark ? 0.14 : 0.08))
-                    }
+                    shape.fill(Color.white.opacity(scheme == .dark ? 0.045 : 0.56))
+                } else {
+                    shape.fill(Color.tiziCardBackground)
                 }
-                .overlay {
-                    if contrast == .increased {
-                        shape.strokeBorder((tint ?? Color.primary).opacity(0.36), lineWidth: 1)
-                    } else {
-                        shape.strokeBorder(
-                            LinearGradient(
-                                stops: scheme == .dark
-                                    ? [
-                                        .init(color: (tint ?? Color.white).opacity(tint == nil ? 0.20 : 0.34), location: 0.0),
-                                        .init(color: Color.white.opacity(0.07), location: 0.45),
-                                        .init(color: Color.white.opacity(0.03), location: 1.0)
-                                    ]
-                                    : [
-                                        .init(color: Color.white.opacity(0.92), location: 0.0),
-                                        .init(color: (tint ?? Color.black).opacity(tint == nil ? 0.07 : 0.16), location: 1.0)
-                                    ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                    }
+                if let tint {
+                    shape.fill(tint.opacity(0.09))
                 }
-                .shadow(
-                    color: Color.black.opacity(scheme == .dark ? 0.12 : 0.04),
-                    radius: 8,
-                    y: 2
+                shape.strokeBorder(
+                    (tint ?? Color.primary).opacity(contrast == .increased ? 0.4 : borderOpacity),
+                    lineWidth: contrast == .increased ? 1 : 0.5
                 )
-            } else {
-                shape.fill(Color.tiziSurface)
-                    .overlay {
-                        if let tint { shape.fill(tint.opacity(scheme == .dark ? 0.13 : 0.07)) }
-                    }
-                    .overlay {
-                        shape.strokeBorder(
-                            (tint ?? Color.primary).opacity(contrast == .increased ? 0.32 : 0.085),
-                            lineWidth: contrast == .increased ? 1 : 0.5
-                        )
-                    }
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.10 : 0.035), radius: 5, y: 2)
             }
         }
     }
@@ -268,54 +254,22 @@ private struct InsetGroupSurfaceModifier: ViewModifier {
 
 private struct FloatingMaterialModifier<S: InsettableShape>: ViewModifier {
     let shape: S
-    var interactive: Bool = false
-    var tint: Color? = nil
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.tiziFrostedGlass) private var frostedGlass
+    let interactive: Bool
+    @Environment(\.tiziUsesGlass) private var useGlass
+    @Environment(\.colorSchemeContrast) private var contrast
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if reduceTransparency || !frostedGlass {
-            content
-                .background {
-                    shape
-                        .fill(Color.tiziWindowBackground)
-                        .overlay {
-                            if let tint { shape.fill(tint.opacity(0.10)) }
-                        }
-                        .overlay {
-                            shape.strokeBorder(Color.tiziSeparator, lineWidth: 1)
-                        }
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.12), radius: 10, y: 4)
-                }
-        } else if #available(macOS 26.0, *) {
-            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-            let styled = interactive ? base.interactive() : base
-            content
-                .glassEffect(styled, in: shape)
+        if #available(macOS 26.0, *), useGlass {
+            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         } else {
-            content
-                .background {
-                    shape
-                        .fill(.regularMaterial)
-                        .overlay {
-                            if let tint { shape.fill(tint.opacity(0.10)) }
-                        }
-                        .overlay {
-                            shape.strokeBorder(
-                                LinearGradient(
-                                    colors: colorScheme == .dark
-                                        ? [Color.white.opacity(0.22), Color.white.opacity(0.06)]
-                                        : [Color.white.opacity(0.85), Color.black.opacity(0.08)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.75
-                            )
-                        }
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.12), radius: 12, y: 5)
-                }
+            content.background {
+                shape
+                    .fill(useGlass ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Color.tiziWindowBackground))
+                    .overlay {
+                        shape.strokeBorder(contrast == .increased ? Color.primary : .tiziSeparator, lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            }
         }
     }
 }
@@ -332,12 +286,40 @@ private struct SoftScrollEdgeModifier: ViewModifier {
 }
 
 extension View {
-    func tiziInsetGroup(cornerRadius: CGFloat = 16, tint: Color? = nil) -> some View {
+    @ViewBuilder
+    func tiziGlassContainer() -> some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 0) { self }
+        } else {
+            self
+        }
+    }
+
+    func tiziInsetGroup(cornerRadius: CGFloat = TiziLayout.insetRadius, tint: Color? = nil) -> some View {
         modifier(InsetGroupSurfaceModifier(cornerRadius: cornerRadius, tint: tint))
     }
 
-    func tiziFloatingMaterial<S: InsettableShape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
-        modifier(FloatingMaterialModifier(shape: shape, interactive: interactive, tint: tint))
+    func tiziFloatingMaterial<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
+        modifier(FloatingMaterialModifier(shape: shape, interactive: interactive))
+    }
+
+    func tiziRowSelection(_ selected: Bool, tint: Color = .tiziAccent) -> some View {
+        background {
+            if selected {
+                let shape = RoundedRectangle(cornerRadius: TiziLayout.rowRadius, style: .continuous)
+                shape.fill(tint.opacity(0.13))
+                shape.strokeBorder(tint.opacity(0.22), lineWidth: 0.5)
+            }
+        }
+    }
+
+    func tiziEditorSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: TiziLayout.rowRadius, style: .continuous)
+        return background(Color.tiziTextBackground, in: shape)
+            .overlay {
+                shape.strokeBorder(Color.tiziSeparator, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
     }
 
     func tiziSoftScrollEdge() -> some View {
@@ -378,16 +360,13 @@ struct TiziEmptyStateView<Actions: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: TiziLayout.sectionGap) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: TiziLayout.compactRadius, style: .continuous)
                     .fill(symbolColor.opacity(scheme == .dark ? 0.16 : 0.10))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(symbolColor.opacity(scheme == .dark ? 0.24 : 0.15), lineWidth: 0.75)
-                    }
                 Image(systemName: symbol)
-                    .font(.system(size: 24, weight: .medium))
+                    .font(.title.weight(.medium))
+                    .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(symbolColor)
             }
             .frame(width: 54, height: 54)
@@ -399,18 +378,18 @@ struct TiziEmptyStateView<Actions: View>: View {
                     .foregroundStyle(.primary)
                 Text(description)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(TiziCardSurface.secondaryLabel)
                     .lineSpacing(3)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 340)
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: TiziLayout.compactGap) {
                 actions()
             }
-            .padding(.top, 2)
         }
         .padding(24)
+        .modifier(TiziCardSurface())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -423,41 +402,52 @@ extension TiziEmptyStateView where Actions == EmptyView {
     }
 }
 
-/// Unified pill label for compact filter / sort menus so chevrons sit tightly next to titles.
+private struct FilterPillStyle: ViewModifier {
+    let active: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let tint: Color = active ? .tiziAccent : .primary
+        let borderOpacity = active ? 0.35 : 0.10
+        content
+            .font(.callout.weight(active ? .semibold : .regular))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .frame(minHeight: TiziLayout.controlSize)
+            .background {
+                Capsule()
+                    .fill(tint.opacity(active ? 0.12 : 0.05))
+                    .overlay {
+                        Capsule().strokeBorder(
+                            tint.opacity(contrast == .increased ? 0.56 : borderOpacity),
+                            lineWidth: active || contrast == .increased ? 1 : 0.5
+                        )
+                    }
+            }
+            .contentShape(Capsule())
+    }
+}
+
 struct TiziMenuPillLabel: View {
     let title: String
     var symbol: String? = nil
     var active: Bool = false
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.subheadline.weight(.medium))
             }
             Text(title)
-                .font(.system(size: 12, weight: active ? .semibold : .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
             Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(active ? Color.tiziAccent.opacity(0.85) : Color.secondary)
+                .font(.subheadline.weight(.medium))
+                .accessibilityHidden(true)
         }
-        .foregroundStyle(active ? Color.tiziAccent : Color.primary)
-        .padding(.horizontal, 10)
-        .frame(height: 24)
-        .background {
-            Capsule()
-                .fill(active ? Color.tiziAccent.opacity(scheme == .dark ? 0.18 : 0.11) : Color.primary.opacity(scheme == .dark ? 0.08 : 0.055))
-                .overlay {
-                    Capsule()
-                        .strokeBorder(
-                            active ? Color.tiziAccent.opacity(0.32) : Color.primary.opacity(scheme == .dark ? 0.11 : 0.08),
-                            lineWidth: 0.5
-                        )
-                }
-        }
+        .modifier(FilterPillStyle(active: active))
+        .help(title)
     }
 }
 
@@ -527,47 +517,33 @@ struct StatusBadgePill: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
             }
             Text(text)
-                .font(.system(size: 11, weight: .medium))
+                .font(.subheadline.weight(.medium))
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 8)
         .padding(.vertical, 2)
         .background(tint.opacity(colorScheme == .dark ? 0.20 : 0.11), in: Capsule())
     }
 }
 
 struct TunBadge: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        Text("TUN")
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.3)
-            .foregroundStyle(Color.tiziTun)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Color.tiziTun.opacity(colorScheme == .dark ? 0.28 : 0.12), in: Capsule())
+        StatusBadgePill(text: "TUN", tint: .tiziTun)
             .accessibilityLabel(L10n.tr("TUN 虚拟网卡已启用"))
     }
 }
 
 struct ProtocolBadge: View {
     let text: String
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
+        StatusBadgePill(text: text)
     }
 }
 
@@ -591,32 +567,45 @@ struct RoutingModePicker: View {
 }
 
 struct ConnectionButton: View {
+    enum Placement { case toolbar, overview, menu }
+
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var compact = false
+    @Environment(\.tiziUsesGlass) private var useGlass
+    let placement: Placement
 
     var body: some View {
+        let inMenu = placement == .menu
         let status = appState.connectionStatus
         let action = status.isConnected ? L10n.tr("断开连接") : L10n.tr("连接代理")
-        Button { appState.toggleConnection() } label: {
+        let button = Button { appState.toggleConnection() } label: {
             HStack(spacing: 6) {
                 if status.isConnecting {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.mini)
+                } else if status.isConnected && placement == .toolbar {
+                    StatusDot(status: appState.connectionIndicator, isTunActive: appState.isTunActive)
                 } else {
-                    Image(systemName: "power")
-                        .fontWeight(.semibold)
+                    Image(systemName: "power").fontWeight(.semibold)
                 }
                 Text(status.isConnecting ? status.label : action)
-                    .fontWeight(.semibold)
             }
-            .frame(minWidth: compact ? 72 : 98)
+            .font(.body.weight(.medium))
+            .frame(minWidth: inMenu ? 72 : nil)
         }
-        .controlSize(compact ? .regular : .large)
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .tint(status.isConnected ? Color(red: 0.25, green: 0.31, blue: 0.43) : .tiziControl)
-        .foregroundStyle(.white)
-        .disabled(status.isConnecting)
+        Group {
+            if !status.isConnected && !status.isConnecting {
+                if #available(macOS 26.0, *), useGlass {
+                    button.buttonStyle(.glassProminent)
+                } else {
+                    button.buttonStyle(.borderedProminent)
+                }
+            } else if inMenu {
+                button.buttonStyle(.bordered)
+            } else {
+                button
+            }
+        }
+        .disabled(status.isConnecting || (!inMenu && appState.selectedNode == nil && !status.isConnected))
         .animation(reduceMotion ? nil : TiziMotion.micro, value: status.isConnecting)
         .accessibilityLabel(status.isConnected ? L10n.tr("断开代理连接") : L10n.tr("连接代理"))
         .accessibilityValue(appState.connectionLabel)
@@ -627,8 +616,8 @@ struct ConnectionButton: View {
 // MARK: - Shared Native Interactive Styles
 
 struct HoverHighlightButtonStyle: ButtonStyle {
-    var radius: CGFloat = 7
-    var tint: Color = .primary
+    var radius: CGFloat = TiziLayout.rowRadius
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
@@ -638,12 +627,13 @@ struct HoverHighlightButtonStyle: ButtonStyle {
         configuration.label
             .contentShape(shape)
             .background {
-                shape.fill(
-                    tint.opacity(
-                        configuration.isPressed ? 0.12 : (hovering && isEnabled ? 0.065 : 0)
-                    )
-                )
+                let opacity = configuration.isPressed ? 0.14 : (hovering ? 0.07 : 0)
+                shape.fill(Color.primary.opacity(isEnabled ? opacity : 0))
+                if contrast == .increased && hovering && isEnabled {
+                    shape.strokeBorder(Color.primary, lineWidth: 1)
+                }
             }
+            .opacity(isEnabled ? 1 : 0.5)
             .onHover { hovering = $0 }
             .animation(reduceMotion ? nil : TiziMotion.micro, value: hovering)
     }
@@ -654,33 +644,17 @@ struct ScopeToggleButton: View {
     let icon: String
     let selected: Bool
     let action: () -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .medium))
                 Text(title)
-                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
             }
-            .foregroundStyle(selected ? Color.tiziAccent : Color.primary)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background {
-                Capsule()
-                    .fill(selected ? Color.tiziAccent.opacity(scheme == .dark ? 0.18 : 0.11) : Color.primary.opacity(scheme == .dark ? 0.08 : 0.055))
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(
-                                selected ? Color.tiziAccent.opacity(0.32) : Color.primary.opacity(scheme == .dark ? 0.11 : 0.08),
-                                lineWidth: 0.5
-                            )
-                    }
-            }
+            .modifier(FilterPillStyle(active: selected))
             .fixedSize()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HoverHighlightButtonStyle(radius: TiziLayout.controlSize / 2))
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -693,7 +667,7 @@ struct RowDisclosureStyle: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(spacing: 0) {
             Button {
-                withAnimation(reduceMotion ? nil : TiziMotion.fluid) {
+                withAnimation(reduceMotion ? nil : TiziMotion.smooth) {
                     configuration.isExpanded.toggle()
                 }
             } label: {
@@ -707,9 +681,9 @@ struct RowDisclosureStyle: DisclosureGroupStyle {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 10)
-                .frame(height: height)
+                .frame(minHeight: height)
             }
-            .buttonStyle(HoverHighlightButtonStyle(radius: 7))
+            .buttonStyle(HoverHighlightButtonStyle())
             .accessibilityValue(configuration.isExpanded ? L10n.tr("已展开") : L10n.tr("已折叠"))
             if configuration.isExpanded {
                 configuration.content
@@ -767,9 +741,9 @@ struct ProxyMoreMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
+                .frame(width: TiziLayout.controlSize, height: TiziLayout.controlSize)
                 .background(Color.primary.opacity(0.055), in: Circle())
         }
         .menuStyle(.borderlessButton)
@@ -795,10 +769,10 @@ struct AutomaticNodeRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.tr("自动选择"))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body.weight(.medium))
                 Text(enabled ? L10n.tr("按延迟和稳定性选取节点") : L10n.tr("固定使用所选节点"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+                    .foregroundStyle(TiziCardSurface.secondaryLabel)
             }
 
             Spacer(minLength: 0)
@@ -824,13 +798,12 @@ struct AutomaticNodeRow: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .opacity(enabled ? 1 : 0.45)
                 .disabled(!enabled || appState.connectionStatus.isConnecting)
                 .accessibilityLabel(L10n.tr("自动选择地区"))
                 .help(enabled ? L10n.tr("指定自动选路的优先地区") : L10n.tr("开启自动选择后可指定优先地区"))
             } else if let region = appState.settings.autoSelectRegion {
                 Text(region.withDisplayFlags)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .opacity(enabled ? 1 : 0.5)
             }
@@ -867,13 +840,13 @@ struct NodeShortcut: View {
                         .frame(width: 22)
                 } else if node.regionFlag == nil {
                     Image(systemName: "globe")
-                        .font(.system(size: 13))
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .frame(width: 22)
                 }
 
                 Text(label.title)
-                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .font(.body.weight(selected ? .semibold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -884,22 +857,18 @@ struct NodeShortcut: View {
                 LatencyPill(node: node, isTesting: appState.testingNodeIds.contains(node.id))
 
                 Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.tiziAccent)
                     .opacity(selected ? 1 : 0)
                     .frame(width: 22)
             }
             .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.tiziAccent.opacity(0.11))
-                }
-            }
+            .frame(minHeight: 32)
+            .tiziRowSelection(selected)
         }
-        .buttonStyle(HoverHighlightButtonStyle(radius: 8))
+        .buttonStyle(HoverHighlightButtonStyle())
         .disabled(appState.connectionStatus.isConnecting)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -910,7 +879,6 @@ struct LatencyPill: View {
     let isTesting: Bool
     var onTap: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
 
     private var calibratedColor: Color {
         guard let ms = node.latencyMs else { return .secondary }
@@ -936,21 +904,17 @@ struct LatencyPill: View {
                     .frame(width: 58, alignment: .trailing)
             } else if let ms = node.latencyMs {
                 if ms < 0 {
-                    Text(L10n.tr("超时"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Color.red.opacity(colorScheme == .dark ? 0.20 : 0.10), in: Capsule())
-                        .frame(width: 58, alignment: .trailing)
+                    StatusBadgePill(text: L10n.tr("超时"), tint: .tiziError)
+                        .fixedSize()
+                        .frame(minWidth: 58, alignment: .trailing)
                 } else {
                     HStack(spacing: 4) {
                         Image(systemName: "cellularbars", variableValue: signalBars)
-                            .font(.system(size: 10))
+                            .font(.subheadline)
                             .foregroundStyle(calibratedColor)
                             .frame(width: 14, alignment: .center)
                         Text("\(ms) ms")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(TiziCardSurface.secondaryLabel)
                             .numericRoll(reduceMotion: reduceMotion)
                             .frame(minWidth: 40, alignment: .trailing)
                     }
@@ -961,9 +925,9 @@ struct LatencyPill: View {
                     .frame(width: 58, alignment: .trailing)
             }
         }
-        .font(.system(size: 12).monospacedDigit())
+        .font(.callout.monospacedDigit())
         .fixedSize()
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: node.latencyMs)
+        .animation(reduceMotion ? nil : TiziMotion.micro, value: node.latencyMs)
     }
 
     var body: some View {
@@ -971,9 +935,9 @@ struct LatencyPill: View {
             Button(action: onTap) {
                 content
                     .padding(.horizontal, 6)
-                    .frame(minWidth: 74, minHeight: 24)
+                    .frame(minWidth: 74, minHeight: TiziLayout.controlSize)
             }
-            .buttonStyle(HoverHighlightButtonStyle(radius: 6))
+            .buttonStyle(HoverHighlightButtonStyle())
             .disabled(isTesting)
             .accessibilityHint(L10n.tr("重新测试延迟"))
             .help(node.lastTestedAt.map {
@@ -1209,10 +1173,10 @@ struct PendingChangesBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "clock.badge.exclamationmark")
-                .font(.system(size: 14, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(.orange)
             Text(summary)
-                .font(.system(size: 12.5))
+                .font(.callout)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1226,7 +1190,7 @@ struct PendingChangesBanner: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .tiziInsetGroup(cornerRadius: 10, tint: .orange)
+        .tiziInsetGroup(tint: .orange)
     }
 }
 
@@ -1238,14 +1202,14 @@ struct ToastBannerView: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: toast.symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(toast.isError ? Color.red : Color.green)
             Text(toast.text)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .tiziFloatingMaterial(in: Capsule())
         .allowsHitTesting(false)

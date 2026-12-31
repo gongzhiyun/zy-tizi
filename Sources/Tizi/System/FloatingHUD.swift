@@ -107,29 +107,29 @@ private struct FloatingHUDView: View {
     let tint: Color
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: TiziLayout.compactGap) {
             ZStack {
                 Circle()
                     .fill(tint.opacity(0.15))
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(tint)
             }
             .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
         }
-        .padding(.leading, 9)
+        .padding(.leading, 8)
         .padding(.trailing, 16)
         .padding(.vertical, 8)
         .tiziFloatingMaterial(in: Capsule())

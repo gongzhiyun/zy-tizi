@@ -40,9 +40,8 @@ enum SidebarTab: String, CaseIterable, Identifiable {
 struct MainWindowView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.tiziUsesGlass) private var useWindowGlass
     @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.tiziFrostedGlass) private var frostedGlass
 
     private var selectedTab: SidebarTab {
@@ -60,13 +59,10 @@ struct MainWindowView: View {
         )
     }
 
-    private var useWindowGlass: Bool { frostedGlass && !reduceTransparency }
-
     private var detailGlassWash: some View {
         TiziAmbientGlassWash(
             status: appState.connectionIndicator,
-            isTunActive: appState.isTunActive,
-            frostedGlass: frostedGlass
+            isTunActive: appState.isTunActive
         )
     }
 
@@ -108,11 +104,10 @@ struct MainWindowView: View {
         .navigationSplitViewStyle(.balanced)
 
         if #available(macOS 15.0, *) {
-            if useWindowGlass {
-                content.containerBackground(.ultraThinMaterial, for: .window)
-            } else {
-                content.containerBackground(Color.tiziCanvas, for: .window)
-            }
+            content.containerBackground(
+                useWindowGlass ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.tiziCanvas),
+                for: .window
+            )
         } else {
             content
         }
@@ -126,7 +121,7 @@ struct MainWindowView: View {
         let inactive = controlActiveState == .inactive
         return List(selection: tabSelection) {
             sidebarItem(.overview)
-            ConnectionsSidebarRow(inactive: inactive)
+            ConnectionsSidebarRow()
                 .tag(SidebarTab.connections)
             sidebarItem(.diagnosis)
             Section {
@@ -139,69 +134,56 @@ struct MainWindowView: View {
             }
         }
         .listStyle(.sidebar)
-        .scrollContentBackground(frostedGlass ? .hidden : .automatic)
-        .padding(.top, 10)
+        .scrollContentBackground(useWindowGlass ? .hidden : .automatic)
+        .padding(.top, 8)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Button {
                     appState.selectedTabRaw = SidebarTab.settings.rawValue
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: SidebarTab.settings.symbol)
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(inactive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.tiziAccent))
-                            .frame(width: 18, alignment: .center)
-                        Text(L10n.tr("设置"))
-                            .font(.system(size: 13, weight: selectedTab == .settings ? .medium : .regular))
-                            .foregroundStyle(inactive ? .secondary : .primary)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 36)
-                    .background {
-                        if selectedTab == .settings {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(
-                                    inactive
-                                        ? Color.primary.opacity(0.08)
-                                        : (colorScheme == .dark ? Color.white.opacity(0.13) : Color.tiziAccent.opacity(0.13))
-                                )
-                        }
-                    }
+                    Label(SidebarTab.settings.title, systemImage: SidebarTab.settings.symbol)
+                        .font(.body.weight(selectedTab == .settings ? .semibold : .regular))
+                        .foregroundStyle(inactive ? .secondary : .primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .tiziRowSelection(selectedTab == .settings, tint: inactive ? .secondary : .accentColor)
                 }
-                .buttonStyle(HoverHighlightButtonStyle(radius: 8))
+                .buttonStyle(HoverHighlightButtonStyle())
+                .accessibilityAddTraits(selectedTab == .settings ? .isSelected : [])
+                .help("\(SidebarTab.settings.title)  ⌘,")
 
                 Divider()
                     .opacity(0.65)
                     .padding(.horizontal, 6)
 
                 Button { quickPanel.toggle() } label: {
-                    HStack(spacing: 9) {
+                    HStack(spacing: 8) {
                         TiziLogo(size: 26)
                             .opacity(inactive ? 0.65 : 1)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Tizi")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.body.weight(.semibold))
                                 .foregroundStyle(inactive ? .secondary : .primary)
                             HStack(spacing: 4) {
                                 StatusDot(status: appState.connectionIndicator, isTunActive: appState.isTunActive, size: 6)
                                 Text(appState.connectionLabel)
-                                    .font(.system(size: 11))
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                         }
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                 }
-                .buttonStyle(HoverHighlightButtonStyle(radius: 10))
+                .buttonStyle(HoverHighlightButtonStyle())
                 .accessibilityLabel(L10n.tr("Tizi 快捷面板"))
+                .accessibilityValue(appState.connectionLabel)
                 .help(L10n.tr("打开快捷控制面板"))
                 .popover(isPresented: $quickPanel, arrowEdge: .trailing) {
                     MenuBarPopoverView(showsToastOverlay: false)
@@ -209,24 +191,17 @@ struct MainWindowView: View {
                         .environment(\.tiziFrostedGlass, frostedGlass)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 12)
             .padding(.top, 4)
         }
         .navigationSplitViewColumnWidth(min: 176, ideal: 196, max: 246)
     }
 
     private func sidebarItem(_ tab: SidebarTab) -> some View {
-        let inactive = controlActiveState == .inactive
-        return Label {
-            Text(tab.title)
-        } icon: {
-            Image(systemName: tab.symbol)
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(inactive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.tiziAccent))
-        }
-        .padding(.vertical, 5)
-        .tag(tab)
+        Label(tab.title, systemImage: tab.symbol)
+            .padding(.vertical, 4)
+            .tag(tab)
     }
 
     // MARK: - Detail & Toolbar
@@ -265,57 +240,17 @@ struct MainWindowView: View {
             .tint(.orange)
             .help(L10n.tr("重连并应用更改，当前网络连接会短暂中断"))
         } else {
-            let canToggle = !status.isConnecting && (appState.selectedNode != nil || status.isConnected)
-            let connectBtn = Button { appState.toggleConnection() } label: {
-                HStack(spacing: 5) {
-                    if status.isConnecting {
-                        ProgressView().controlSize(.mini)
-                    } else if status.isConnected {
-                        StatusDot(status: appState.connectionIndicator, isTunActive: appState.isTunActive, size: 7.5)
-                    } else {
-                        Image(systemName: "power")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    Text(status.isConnecting ? status.label : (status.isConnected ? L10n.tr("断开连接") : L10n.tr("连接代理")))
-                        .font(.system(size: 12.5, weight: .medium))
-                }
-                .padding(.horizontal, 2)
-            }
-            .disabled(!canToggle)
-            .help(status.isConnected ? L10n.tr("点击断开代理连接  ⇧⌘P") : L10n.tr("连接代理  ⇧⌘P"))
-            .accessibilityLabel(status.isConnected ? L10n.tr("断开代理连接") : L10n.tr("连接代理"))
-            .accessibilityValue(appState.connectionLabel)
-
-            if !status.isConnected && !status.isConnecting {
-                if #available(macOS 26.0, *) {
-                    connectBtn
-                        .buttonStyle(.glassProminent)
-                        .tint(.tiziControl)
-                } else {
-                    connectBtn
-                        .buttonStyle(.borderedProminent)
-                        .tint(.tiziControl)
-                }
-            } else {
-                connectBtn
-            }
+            ConnectionButton(placement: .toolbar)
         }
     }
 }
 
 private struct ConnectionsSidebarRow: View {
     @Environment(AppState.self) private var appState
-    let inactive: Bool
 
     var body: some View {
-        Label {
-            Text(SidebarTab.connections.title)
-        } icon: {
-            Image(systemName: SidebarTab.connections.symbol)
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(inactive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.tiziAccent))
-        }
-        .badge(appState.connectionStatus.isConnected ? appState.activeConnectionCount : 0)
-        .padding(.vertical, 5)
+        Label(SidebarTab.connections.title, systemImage: SidebarTab.connections.symbol)
+            .badge(appState.connectionStatus.isConnected ? appState.activeConnectionCount : 0)
+            .padding(.vertical, 4)
     }
 }

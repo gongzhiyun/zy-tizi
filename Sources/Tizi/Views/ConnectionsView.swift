@@ -120,14 +120,17 @@ struct ConnectionsView: View {
                                 appState.connectionsApp = nil
                             } label: {
                                 Label(appState.applicationTitle(app), systemImage: "xmark.circle.fill")
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: TiziLayout.controlSize)
+                                    .background(Color.tiziAccent.opacity(0.1), in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(HoverHighlightButtonStyle(radius: TiziLayout.controlSize / 2))
+                            .accessibilityLabel(L10n.tr("清除应用筛选"))
+                            .accessibilityValue(appState.applicationTitle(app))
                             .help(L10n.tr("清除应用筛选"))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Color.tiziAccent.opacity(0.1), in: Capsule())
                             Spacer()
                         }
-                        .padding(.horizontal, 24).padding(.bottom, 14)
+                        .padding(.horizontal, TiziLayout.pageInset).padding(.bottom, TiziLayout.compactGap)
                     }
                     Divider()
                     if items.isEmpty {
@@ -247,11 +250,11 @@ struct ConnectionsView: View {
                 }
                 liveStatus
             }
-            .font(.caption.monospacedDigit())
+            .font(.subheadline.monospacedDigit())
             .numericRoll(reduceMotion: reduceMotion)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
+        .padding(.horizontal, TiziLayout.pageInset)
+        .padding(.vertical, TiziLayout.compactGap)
     }
 
     private var liveStatus: some View {
@@ -287,39 +290,45 @@ struct ConnectionsView: View {
                         ForEach(keys, id: \.self) { key in
                             let group = groups[key]!
                             let first = group[0]
+                            let appName = appState.applicationTitle(key.app)
+                            let summary = L10n.tr(
+                                "\(appName) · \(group.count) 条连接",
+                                "\(appName) · \(group.count) \(group.count == 1 ? "connection" : "connections")"
+                            )
                             Button { selectedGroup = key } label: {
-                                HStack(spacing: 9) {
+                                HStack(spacing: 8) {
                                     ApplicationIcon(path: first.appBundlePath)
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(appState.settings.hideServerAddress ? L10n.tr("已隐藏地址") : key.host)
-                                            .font(.body.weight(.medium)).truncationMode(.middle)
-                                        Text(
-                                            L10n.tr(
-                                                "\(appState.applicationTitle(key.app)) · \(group.count) 条连接",
-                                                "\(appState.applicationTitle(key.app)) · \(group.count) \(group.count == 1 ? "connection" : "connections")"
-                                            )
-                                        ).foregroundStyle(.secondary).font(.caption)
+                                            .font(.body.weight(key == current ? .semibold : .medium)).truncationMode(.middle)
+                                        ViewThatFits(in: .horizontal) {
+                                            Text(summary)
+                                            Text("\(appName) · \(group.count)").truncationMode(.middle)
+                                        }
+                                        .font(.subheadline)
+                                        .foregroundStyle(TiziCardSurface.secondaryLabel)
+                                        .accessibilityLabel(summary)
+                                        .help(summary)
                                     }
                                     Spacer(minLength: 2)
                                     VStack(alignment: .trailing, spacing: 4) {
                                         Text(Formatters.bytes(totals[key]!)).monospacedDigit()
-                                        Text(first.outboundLabel).font(.caption)
+                                        Text(first.outboundLabel).font(.subheadline)
                                             .foregroundStyle(first.isDirect ? Color.tiziConnected : .tiziAccent)
                                     }
                                     .fixedSize()
                                 }
                                 .lineLimit(1)
-                                .padding(10)
-                                .background(key == current ? Color.tiziAccent.opacity(0.12) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 10))
-                                .contentShape(Rectangle())
+                                .padding(TiziLayout.compactGap)
+                                .tiziRowSelection(key == current)
                             }
-                            .buttonStyle(HoverHighlightButtonStyle(radius: 10))
+                            .buttonStyle(HoverHighlightButtonStyle())
+                            .accessibilityAddTraits(key == current ? .isSelected : [])
                             .contextMenu { groupContextMenu(host: key.host, items: group) }
                         }
                     }
-                    .padding(5)
-                    .tiziInsetGroup(cornerRadius: 16)
+                    .padding(8)
+                    .modifier(TiziCardSurface(compact: true))
                 }
                 .tiziSoftScrollEdge()
                 .frame(maxWidth: .infinity)
@@ -327,12 +336,13 @@ struct ConnectionsView: View {
                     inspector(groups[current]!)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
-                        .tiziInsetGroup(cornerRadius: 16)
+                        .modifier(TiziCardSurface())
                 }
                 .tiziSoftScrollEdge()
                 .frame(minWidth: 215, maxWidth: 314)
             }
-            .padding(.horizontal, 24).padding(.vertical, 18)
+            .tiziGlassContainer()
+            .padding(.horizontal, TiziLayout.pageInset).padding(.vertical, TiziLayout.pageInset)
             .onAppear { selectedGroup = current }
             .onChange(of: current) { selectedGroup = current }
         } else {
@@ -340,9 +350,9 @@ struct ConnectionsView: View {
             ScrollView {
                 LazyVStack(spacing: 0) { rows(items, peak: peak) }
                     .padding(8)
-                    .tiziInsetGroup(cornerRadius: 16)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 18)
+                    .modifier(TiziCardSurface(compact: true))
+                    .padding(.horizontal, TiziLayout.pageInset)
+                    .padding(.vertical, TiziLayout.pageInset)
             }
             .tiziSoftScrollEdge()
         }
@@ -360,7 +370,7 @@ struct ConnectionsView: View {
                 ApplicationIcon(path: item.appBundlePath)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(hidden ? L10n.tr("已隐藏地址") : item.host).font(.headline).textSelection(.enabled)
-                    Text("\(appState.applicationTitle(item.application)) · \(protocols)").font(.caption).foregroundStyle(.secondary)
+                    Text("\(appState.applicationTitle(item.application)) · \(protocols)").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Menu { groupContextMenu(host: item.host, items: items) } label: {
@@ -403,7 +413,7 @@ struct ConnectionsView: View {
         HStack(spacing: 11) {
             Image(systemName: symbol).foregroundStyle(Color.tiziAccent).frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.subheadline).foregroundStyle(TiziCardSurface.secondaryLabel)
                 Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -489,7 +499,6 @@ struct ConnectionsView: View {
                     appState.toggleConnection()
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.tiziControl)
             }
         }
     }
@@ -561,7 +570,7 @@ private struct ConnectionRoutingSection: View {
                     "\(affectedCount) active \(affectedCount == 1 ? "connection" : "connections") for this domain and its subdomains. New rules apply after reconnecting."
                 )
             )
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             Text(L10n.tr("仅获取到 IP，无法设置域名规则。")).font(.callout).foregroundStyle(.secondary)
         }
@@ -611,12 +620,11 @@ struct NetworkDiagnosisView: View {
                                 appState.toggleConnection()
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(.tiziControl)
                         }
                     }
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: TiziLayout.sectionGap) {
                             HStack {
                                 Picker(L10n.tr("诊断模式"), selection: $tab) {
                                     ForEach(DiagnosisTab.allCases) { item in
@@ -636,12 +644,12 @@ struct NetworkDiagnosisView: View {
                                     BandwidthTestSection()
                                 }
                             }
-                            .padding(22)
-                            .tiziInsetGroup(cornerRadius: 16)
+                            .padding(TiziLayout.pageInset)
+                            .modifier(TiziCardSurface())
                         }
                         .frame(maxWidth: 780)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 20)
+                        .padding(.horizontal, TiziLayout.pageInset)
+                        .padding(.vertical, TiziLayout.pageInset)
                         .frame(maxWidth: .infinity)
                     }
                     .tiziSoftScrollEdge()
@@ -674,7 +682,6 @@ struct NetworkDiagnosisView: View {
                             } else {
                                 Button(L10n.tr("连接代理")) { appState.toggleConnection() }
                                     .buttonStyle(.borderedProminent)
-                                    .tint(.tiziControl)
                                     .disabled(appState.connectionStatus.isConnecting)
                             }
                         }
@@ -734,19 +741,15 @@ struct NetworkDiagnosisView: View {
                             .font(.callout.weight(.medium))
                     }
                     Text(result?.latencyMs.map { "\($0) ms" } ?? (result == nil ? "—" : L10n.tr("不可达")))
-                        .font(.caption.monospacedDigit())
+                        .font(.subheadline.monospacedDigit())
                         .numericRoll(reduceMotion: reduceMotion)
                         .foregroundStyle(
-                            result == nil ? Color.secondary : (result?.isReachable == true ? Color.secondary : Color.orange)
+                            result?.isReachable == false ? Color.orange : TiziCardSurface.secondaryLabel
                         )
                 }
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                }
+                .diagnosisBackground()
             }
         }
 
@@ -776,7 +779,7 @@ struct NetworkDiagnosisView: View {
                 .disabled(checking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Text(L10n.tr("仅探测网站根地址，不发送登录信息或文件。直连探测会让网站看到本机出口 IP。"))
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -792,17 +795,13 @@ struct NetworkDiagnosisView: View {
                     .lineSpacing(4)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                    }
+                    .diagnosisBackground()
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else {
             Text(L10n.tr("网站诊断需要使用智能分流，并在高级设置中允许直连探测。"))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(TiziCardSurface.secondaryLabel)
         }
     }
 
@@ -837,7 +836,7 @@ private struct BandwidthTestSection: View {
                     .font(.headline)
                 Spacer()
                 Text("\(route) → Cloudflare")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -865,7 +864,7 @@ private struct BandwidthTestSection: View {
                         )
                     }
                 }
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
 
                 Spacer()
@@ -917,22 +916,24 @@ private struct BandwidthTestSection: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text("Mbps")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
             Text(verbatim: speed.map { String(format: "%.2f MB/s", $0 / 8) } ?? "— MB/s")
-                .font(.caption.monospacedDigit())
+                .font(.subheadline.monospacedDigit())
                 .numericRoll(reduceMotion: reduceMotion)
                 .foregroundStyle(.secondary)
         }
-        .padding(14)
+        .padding(TiziLayout.compactGap)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-        }
+        .diagnosisBackground()
+    }
+}
+
+private extension View {
+    func diagnosisBackground() -> some View {
+        background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: TiziLayout.insetRadius, style: .continuous))
     }
 }
 
@@ -952,9 +953,9 @@ private struct ConnectionRowCard: View {
     @State private var isHovered = false
 
     private var outboundColor: Color {
-        if item.isDirect { return .green }
-        if item.isBlocked { return .red }
-        return .accentColor
+        if item.isDirect { return .tiziConnected }
+        if item.isBlocked { return .tiziError }
+        return .tiziAccent
     }
 
     var body: some View {
@@ -965,14 +966,10 @@ private struct ConnectionRowCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(hidden ? L10n.tr("已隐藏地址") : item.endpointDisplay)
-                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .font(.body.weight(.medium).monospacedDigit())
                         .lineLimit(1)
-                    Text(item.network)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
+                        .truncationMode(.middle)
+                    ProtocolBadge(text: item.network)
                 }
 
                 let ip = item.destinationIP == item.host ? nil : item.destinationIP
@@ -981,8 +978,8 @@ private struct ConnectionRowCard: View {
                     .joined(separator: " · ")
                 if !details.isEmpty {
                     Text(details)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(TiziCardSurface.secondaryLabel)
                         .lineLimit(1)
                 }
             }
@@ -997,24 +994,23 @@ private struct ConnectionRowCard: View {
                     .foregroundStyle(Color.tiziUpload)
                     .frame(minWidth: 78, alignment: .trailing)
             }
-            .font(.caption.monospacedDigit())
+            .font(.subheadline.monospacedDigit())
             .fixedSize()
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
+                    .frame(width: TiziLayout.controlSize, height: TiziLayout.controlSize)
             }
-            .buttonStyle(HoverHighlightButtonStyle(radius: 5))
-            .opacity(isHovered ? 1 : 0.45)
+            .buttonStyle(HoverHighlightButtonStyle())
             .accessibilityLabel(L10n.tr("断开此连接"))
             .help(L10n.tr("断开此连接"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.horizontal, TiziLayout.compactGap)
+        .padding(.vertical, 8)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: TiziLayout.rowRadius, style: .continuous)
             ZStack(alignment: .leading) {
                 if isHovered {
                     shape.fill(Color.primary.opacity(0.045))

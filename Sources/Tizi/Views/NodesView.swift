@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct NodesView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tiziUsesGlass) private var useGlass
     @State private var highlightedID: UUID?
     @FocusState private var listFocused: Bool
     @State private var isSearchPresented = false
@@ -66,8 +67,8 @@ struct NodesView: View {
                     Spacer()
                     RoutingModePicker().fixedSize()
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
+                .padding(.horizontal, TiziLayout.pageInset)
+                .padding(.top, TiziLayout.pageInset)
                 scopeBar
                 Divider()
             }
@@ -75,7 +76,7 @@ struct NodesView: View {
             if appState.isTestingAll {
                 ProgressView(value: Double(appState.testProgress), total: Double(appState.testTotal))
                     .progressViewStyle(.linear)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, TiziLayout.pageInset)
                     .padding(.top, 8)
             }
 
@@ -122,7 +123,7 @@ struct NodesView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "stop.circle")
                             Text(appState.testProgressLabel)
-                                .font(.system(size: 12).monospacedDigit())
+                                .font(.callout.monospacedDigit())
                         }
                     } else {
                         Label(L10n.tr("测速"), systemImage: "bolt.horizontal")
@@ -239,9 +240,9 @@ struct NodesView: View {
         .overlay {
             if isDropTargeted {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.regularMaterial)
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    let shape = RoundedRectangle(cornerRadius: TiziLayout.cardRadius, style: .continuous)
+                    shape.fill(useGlass ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Color.tiziWindowBackground))
+                    shape
                         .strokeBorder(Color.tiziAccent, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
                     VStack(spacing: 10) {
                         Image(systemName: "arrow.down.doc.fill")
@@ -304,7 +305,7 @@ struct NodesView: View {
         }
         let regions = appState.availableRegions
 
-        return HStack(spacing: 12) {
+        let toggles = HStack(spacing: 8) {
             ScopeToggleButton(
                 title: L10n.tr("仅收藏"),
                 icon: appState.nodesPinnedOnly ? "star.fill" : "star",
@@ -316,14 +317,11 @@ struct NodesView: View {
                 appState.nodesReachableOnly.toggle()
             }
             .help(L10n.tr("只显示测速成功的节点"))
+        }
 
-            if regions.count >= 2 || !appState.subscriptions.isEmpty {
-                Divider()
-                    .frame(height: 14)
-                    .padding(.horizontal, 4)
-            }
-
+        let menus = HStack(spacing: 8) {
             if regions.count >= 2 {
+                let regionTitle = appState.nodesSelectedRegion.map(RegionFormatter.label(for:)) ?? L10n.tr("全部地区")
                 Menu {
                     Picker(L10n.tr("地区"), selection: $appState.nodesSelectedRegion) {
                         Text(L10n.tr("全部地区")).tag(String?.none)
@@ -340,17 +338,19 @@ struct NodesView: View {
                     .pickerStyle(.inline)
                 } label: {
                     TiziMenuPillLabel(
-                        title: appState.nodesSelectedRegion.map(RegionFormatter.label(for:)) ?? L10n.tr("全部地区"),
+                        title: regionTitle,
                         active: appState.nodesSelectedRegion != nil
                     )
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(maxWidth: 200)
                 .accessibilityLabel(L10n.tr("按地区筛选"))
+                .accessibilityValue(regionTitle)
             }
 
             if !appState.subscriptions.isEmpty {
+                let sourceTitle = appState.subscriptions.first { $0.id == appState.nodesSelectedGroupId }?.name ?? L10n.tr("全部来源")
                 Menu {
                     Picker(L10n.tr("来源"), selection: $appState.nodesSelectedGroupId) {
                         Text(L10n.tr("全部来源")).tag(UUID?.none)
@@ -361,17 +361,19 @@ struct NodesView: View {
                     .pickerStyle(.inline)
                 } label: {
                     TiziMenuPillLabel(
-                        title: appState.subscriptions.first { $0.id == appState.nodesSelectedGroupId }?.name ?? L10n.tr("全部来源"),
+                        title: sourceTitle,
                         active: appState.nodesSelectedGroupId != nil
                     )
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(maxWidth: 200)
                 .accessibilityLabel(L10n.tr("按订阅筛选"))
+                .accessibilityValue(sourceTitle)
             }
+        }
 
-            Spacer(minLength: 0)
+        let clear = Group {
             if hasFilters {
                 Button(L10n.tr("清除"), action: clearFilters)
                     .buttonStyle(.link)
@@ -379,8 +381,28 @@ struct NodesView: View {
                     .fixedSize()
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                toggles
+                if regions.count >= 2 || !appState.subscriptions.isEmpty {
+                    Divider().frame(height: 16)
+                    menus.fixedSize()
+                }
+                Spacer(minLength: 0)
+                clear
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    toggles
+                    Spacer()
+                    clear
+                }
+                menus.fixedSize()
+            }
+        }
+        .padding(.horizontal, TiziLayout.pageInset)
+        .padding(.vertical, TiziLayout.compactGap)
     }
 
     private func nodeSummary(_ list: [ProxyNode]) -> some View {
@@ -392,22 +414,23 @@ struct NodesView: View {
                 let summary = HStack(spacing: 5) {
                     Text(L10n.tr("\(reachableLatencies.count) 可用", "\(reachableLatencies.count) reachable"))
                     Text(L10n.tr("最快 \(fastest) ms", "fastest \(fastest) ms"))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.tiziConnected)
                 }
                 if appState.nodesSortOrder != .latency && reachableLatencies.count >= 2 {
                     Button {
                         appState.nodesSortOrder = .latency
                     } label: {
                         summary
+                        .frame(minHeight: TiziLayout.controlSize)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HoverHighlightButtonStyle())
                     .help(L10n.tr("按延迟从低到高排序"))
                 } else {
                     summary
                 }
             }
         }
-        .font(.caption.monospacedDigit())
+        .font(.subheadline.monospacedDigit())
         .foregroundStyle(.secondary)
         .numericRoll(reduceMotion: reduceMotion)
         .lineLimit(1)
@@ -438,7 +461,7 @@ struct NodesView: View {
         let selectedNodes = list.filter { multiSelectedIDs.contains($0.id) }
         return HStack(spacing: 10) {
             Text(L10n.tr("已选 \(multiSelectedIDs.count) 个节点", "\(multiSelectedIDs.count) selected"))
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .font(.callout.weight(.semibold).monospacedDigit())
                 .numericRoll(reduceMotion: reduceMotion)
 
             if multiSelectedIDs.count < list.count {
@@ -446,7 +469,7 @@ struct NodesView: View {
                     multiSelectedIDs = Set(list.map(\.id))
                 }
                 .buttonStyle(.link)
-                .font(.system(size: 12))
+                .font(.callout)
             }
 
             Divider().frame(height: 14)
@@ -474,12 +497,12 @@ struct NodesView: View {
                 multiSelectedIDs.removeAll()
                 lastMultiAnchorID = nil
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12))
+            .buttonStyle(.borderless)
+            .font(.callout)
             .foregroundStyle(.secondary)
             .help(L10n.tr("取消多选  Esc"))
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .tiziFloatingMaterial(in: Capsule(), interactive: true)
     }
@@ -490,12 +513,12 @@ struct NodesView: View {
         @Bindable var appState = appState
         return ScrollViewReader { scroll in
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: TiziLayout.compactGap) {
                     if appState.nodes.count > 1 && appState.nodesSearchText.isEmpty && !hasFilters {
                         AutomaticNodeRow()
                             .padding(8)
-                            .tiziInsetGroup()
-                            .padding(.bottom, 6)
+                            .modifier(TiziCardSurface(compact: true))
+                            .padding(.bottom, 4)
                     }
 
                     HStack {
@@ -518,7 +541,7 @@ struct NodesView: View {
                         .fixedSize()
                         .accessibilityLabel(L10n.tr("排序方式"))
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
 
                     let activeSelectedID = appState.isAutoSelectRunning ? appState.selectedNode?.id : appState.settings.selectedNodeId
                     LazyVStack(spacing: 2) {
@@ -534,14 +557,13 @@ struct NodesView: View {
                                 Divider()
                                     .opacity(0.6)
                                     .padding(.leading, 54)
-                                    .padding(.trailing, 14)
+                                    .padding(.trailing, 12)
                             }
                             NodeRowCard(
                                 node: node,
                                 isSelected: isNodeSelected,
                                 isMultiSelected: isMultiSelected,
                                 isMultiSelecting: !multiSelectedIDs.isEmpty,
-                                isHighlighted: isHighlighted,
                                 isConnected: appState.isUsing(node),
                                 isTunActive: appState.isTunActive,
                                 isTesting: appState.testingNodeIds.contains(node.id),
@@ -578,7 +600,7 @@ struct NodesView: View {
                             .id(node.id)
                             .overlay {
                                 if isHighlighted {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    RoundedRectangle(cornerRadius: TiziLayout.rowRadius, style: .continuous)
                                         .strokeBorder(Color.tiziAccent, lineWidth: 1.5)
                                         .allowsHitTesting(false)
                                 }
@@ -586,11 +608,12 @@ struct NodesView: View {
                         }
                     }
                     .padding(8)
-                    .tiziInsetGroup(cornerRadius: 16)
+                    .modifier(TiziCardSurface(compact: true))
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-                .padding(.bottom, multiSelectedIDs.isEmpty ? 24 : 64)
+                .padding(.horizontal, TiziLayout.pageInset)
+                .padding(.top, TiziLayout.pageInset)
+                .padding(.bottom, multiSelectedIDs.isEmpty ? TiziLayout.pageInset : 64)
+                .tiziGlassContainer()
             }
             .tiziSoftScrollEdge()
             .focusable()
@@ -797,7 +820,6 @@ private struct NodeRowCard: View {
     let isSelected: Bool
     let isMultiSelected: Bool
     let isMultiSelecting: Bool
-    let isHighlighted: Bool
     let isConnected: Bool
     let isTunActive: Bool
     let isTesting: Bool
@@ -820,7 +842,6 @@ private struct NodeRowCard: View {
     @State private var lastTapAt: Date?
 
     private var pinTitle: String { node.isPinned ? L10n.tr("取消收藏") : L10n.tr("收藏") }
-    private var showAuxiliaryControls: Bool { isHovered || isHighlighted || showDetails }
 
     var body: some View {
         let label = RegionFormatter.nodeLabel(node, hidden: hideServerAddress)
@@ -896,52 +917,47 @@ private struct NodeRowCard: View {
 
             Button(action: onTogglePin) {
                 Image(systemName: node.isPinned ? "star.fill" : "star")
-                    .font(.system(size: 11.5))
+                    .font(.body)
                     .foregroundStyle(node.isPinned ? Color.orange : Color.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: TiziLayout.controlSize, height: TiziLayout.controlSize)
             }
-            .opacity(node.isPinned ? 1 : (showAuxiliaryControls ? 0.88 : 0.28))
             .help(pinTitle)
             .accessibilityLabel(pinTitle)
 
             Button { showDetails.toggle() } label: {
                 Image(systemName: "info.circle")
-                    .font(.system(size: 12.5))
+                    .font(.body)
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: TiziLayout.controlSize, height: TiziLayout.controlSize)
             }
-            .opacity(showAuxiliaryControls ? 0.92 : 0.28)
             .help(L10n.tr("节点详情"))
             .accessibilityLabel(L10n.tr("节点详情"))
             .popover(isPresented: $showDetails) {
                 NodeDetails(node: node)
-                    .padding(14)
+                    .padding(TiziLayout.sectionGap)
                     .frame(width: 296)
             }
 
             Menu { actions } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 13))
+                    .font(.body)
                     .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 24)
+                    .frame(width: TiziLayout.controlSize, height: TiziLayout.controlSize)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .opacity(showAuxiliaryControls ? 1 : 0.8)
+            .help(L10n.tr("更多节点操作"))
             .accessibilityLabel(L10n.tr("更多节点操作"))
         }
-        .buttonStyle(HoverHighlightButtonStyle(radius: 6))
+        .buttonStyle(HoverHighlightButtonStyle())
         .padding(.horizontal, 12)
-        .frame(height: 58)
+        .frame(height: 60)
+        .tiziRowSelection(isMultiSelected || isSelected || isConnected, tint: isMultiSelected ? .tiziAccent : activeTint)
         .background {
-            let rowShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-            if isMultiSelected {
-                rowShape.fill(Color.tiziAccent.opacity(0.18))
-            } else if isSelected || isConnected {
-                rowShape.fill(activeTint.opacity(isHovered ? 0.17 : 0.11))
-            } else if isHovered {
-                rowShape.fill(Color.primary.opacity(0.05))
+            if isHovered {
+                RoundedRectangle(cornerRadius: TiziLayout.rowRadius, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
             }
         }
         .onHover { isHovered = $0 }

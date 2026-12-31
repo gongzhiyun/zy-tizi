@@ -3,10 +3,21 @@ import ServiceManagement
 import SwiftUI
 import TiziCore
 
+private struct SettingsGroupStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            configuration.label
+            configuration.content
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .modifier(TiziCardSurface())
+        }
+    }
+}
+
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.tiziFrostedGlass) private var frostedGlass
     @State private var showWebsiteRules = false
     @State private var showAdvanced = false
     @State private var showLogs = false
@@ -35,7 +46,7 @@ struct SettingsView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if appState.hasPendingChanges && appState.connectionStatus.isConnected {
                         PendingChangesBanner()
-                            .padding(.horizontal, 20)
+                            .padding(.horizontal, TiziLayout.pageInset)
                             .padding(.top, 12)
                             .padding(.bottom, 4)
                             .transition(.move(edge: .top).combined(with: .opacity))
@@ -79,7 +90,7 @@ struct SettingsView: View {
     }
 
     private func settingsLabel(_ title: String, symbol: String, color: Color) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             SettingsIconBadge(symbol: symbol, color: color, size: 22)
             Text(title)
         }
@@ -116,21 +127,18 @@ struct SettingsView: View {
                     settingsLabel(L10n.tr("语言"), symbol: "globe", color: .blue)
                 }
 
-                LabeledContent {
-                    Toggle("", isOn: preference(\.frostedGlassEnabled))
-                        .labelsHidden()
-                        .accessibilityLabel(L10n.tr("动态毛玻璃"))
-                } label: {
+                Toggle(isOn: preference(\.frostedGlassEnabled)) {
                     HStack(alignment: .center, spacing: 10) {
                         SettingsIconBadge(symbol: "sparkles.rectangle.stack", color: .cyan, size: 22)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(L10n.tr("动态毛玻璃"))
                             Text(L10n.tr("窗口与卡片实时呈现桌面磨砂通透质感"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline)
+                                .foregroundStyle(TiziCardSurface.secondaryLabel)
                         }
                     }
                 }
+                .accessibilityLabel(L10n.tr("动态毛玻璃"))
 
                 Toggle(isOn: Binding(
                     get: { appState.launchAtLoginEnabled },
@@ -178,8 +186,8 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(L10n.tr("广告拦截"))
                             Text(L10n.tr("智能分流时自动过滤常见广告与追踪域名"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline)
+                                .foregroundStyle(TiziCardSurface.secondaryLabel)
                         }
                     }
                 }
@@ -197,12 +205,12 @@ struct SettingsView: View {
                         )
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.right")
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.tertiary)
                     }
-                    .contentShape(Rectangle())
+                    .frame(minHeight: TiziLayout.controlSize)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HoverHighlightButtonStyle())
             }
 
             Section(L10n.tr("数据与高级")) {
@@ -218,12 +226,12 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Image(systemName: "chevron.right")
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.tertiary)
                     }
-                    .contentShape(Rectangle())
+                    .frame(minHeight: TiziLayout.controlSize)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HoverHighlightButtonStyle())
 
                 LabeledContent {
                     HStack(spacing: 8) {
@@ -247,13 +255,14 @@ struct SettingsView: View {
                         settingsLabel(showAdvanced ? L10n.tr("收起高级设置") : L10n.tr("高级设置"), symbol: "slider.horizontal.3", color: .gray)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(showAdvanced ? 90 : 0))
                     }
-                    .contentShape(Rectangle())
+                    .frame(minHeight: TiziLayout.controlSize)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HoverHighlightButtonStyle())
+                .accessibilityValue(showAdvanced ? L10n.tr("已展开") : L10n.tr("已折叠"))
                 .id("advanced")
             }
 
@@ -264,7 +273,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(frostedGlass ? .hidden : .automatic)
+        .groupBoxStyle(SettingsGroupStyle())
+        .scrollContentBackground(.hidden)
         .tiziSoftScrollEdge()
         .toggleStyle(.switch)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -282,7 +292,7 @@ struct SettingsView: View {
                 LabeledContent(L10n.tr("系统代理与 TUN 辅助服务")) {
                     if appState.proxyHelperStatus == .enabled {
                         Label(L10n.tr("已启用"), systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Color.tiziConnected)
                     } else {
                         Button(appState.proxyHelperStatus == .requiresApproval ? L10n.tr("前往授权") : L10n.tr("启用")) {
                             appState.setUpProxyHelper()
@@ -337,8 +347,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.tr("使用本地 DNS 识别国内服务"))
                     Text(L10n.tr("未匹配规则的域名会先交给本地 DNS 查询。"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(TiziCardSurface.secondaryLabel)
                 }
             }
 
@@ -346,8 +356,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.tr("允许直连探测"))
                     Text(L10n.tr("HTTPS 多次失败时对比直连与代理，结果保留 30 分钟。目标网站可看到本机出口 IP。"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(TiziCardSurface.secondaryLabel)
                 }
             }
 
@@ -398,8 +408,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.tr("全局快捷键"))
                     Text(L10n.tr("⌃⌥T 开关代理    ⌃⌥M 切换分流方式"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(TiziCardSurface.secondaryLabel)
                 }
             }
         }
@@ -417,8 +427,8 @@ struct SettingsView: View {
                         if let date = appState.rulesUpdatedAt {
                             let formatted = Formatters.dateTime(date, date: .abbreviated, time: .shortened)
                             Text(L10n.tr("每周自动更新 · \(formatted)", "Auto-updates weekly · \(formatted)"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline)
+                                .foregroundStyle(TiziCardSurface.secondaryLabel)
                         }
                     }
                 }
@@ -529,7 +539,7 @@ struct RulesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if appState.activeRoutingMode != .rule {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Image(systemName: "info.circle.fill")
                             .foregroundStyle(Color.tiziAccent)
                         Text(
@@ -546,7 +556,7 @@ struct RulesView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .tiziInsetGroup(cornerRadius: 14, tint: .tiziAccent)
+                    .tiziInsetGroup(tint: .tiziAccent)
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -555,8 +565,8 @@ struct RulesView: View {
                             .font(.headline)
                         if !domains.isEmpty {
                             Text(L10n.tr("\(domains.count) 条", "\(domains.count)"))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(TiziCardSurface.secondaryLabel)
                         }
                         Spacer()
                         if let undo {
@@ -579,15 +589,15 @@ struct RulesView: View {
                                 Text(L10n.tr("暂无自定义域名规则"))
                                     .font(.callout.weight(.medium))
                                 Text(L10n.tr("智能分流时生效，域名规则包含子域名并优先于服务规则。可在「连接」中右键添加，或点击「编辑规则…」。"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(.subheadline)
+                                    .foregroundStyle(TiziCardSurface.secondaryLabel)
                                     .lineSpacing(3)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
                         }
                         .padding(20)
-                        .tiziInsetGroup(cornerRadius: 16)
+                        .modifier(TiziCardSurface())
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(domains, id: \.self) { domain in
@@ -597,20 +607,20 @@ struct RulesView: View {
                                     Spacer()
                                     DomainPicker(host: domain, undo: $undo)
                                 }
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 14)
+                                .padding(.horizontal, TiziLayout.pageInset)
+                                .padding(.vertical, TiziLayout.compactGap)
                                 if domain != domains.last {
                                     Divider()
                                         .opacity(0.6)
-                                        .padding(.horizontal, 20)
+                                        .padding(.horizontal, TiziLayout.pageInset)
                                 }
                             }
                         }
-                        .tiziInsetGroup(cornerRadius: 16)
+                        .modifier(TiziCardSurface())
 
                         Text(L10n.tr("智能分流时生效。域名规则包含子域名，优先于服务规则。连接期间的修改将在重连后生效。"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.subheadline)
+                            .foregroundStyle(TiziCardSurface.secondaryLabel)
                             .padding(.horizontal, 4)
                     }
                 }
@@ -625,8 +635,8 @@ struct RulesView: View {
                             HStack(alignment: .top, spacing: 12) {
                                 DisclosureGroup {
                                     Text(service.domainSuffixes.joined(separator: L10n.isEnglish ? ", " : "、"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .font(.subheadline)
+                                        .foregroundStyle(TiziCardSurface.secondaryLabel)
                                         .textSelection(.enabled)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -638,8 +648,8 @@ struct RulesView: View {
                                             .font(.body.weight(.medium))
                                         let suffixCount = service.domainSuffixes.count
                                         Text(L10n.tr("\(suffixCount) 个域名", "\(suffixCount) \(suffixCount == 1 ? "domain" : "domains")"))
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.secondary)
+                                            .font(.subheadline.monospacedDigit())
+                                            .foregroundStyle(TiziCardSurface.secondaryLabel)
                                     }
                                 }
 
@@ -664,22 +674,23 @@ struct RulesView: View {
                                 .fixedSize()
                                 .accessibilityLabel(L10n.tr("\(service.title) 分流策略", "\(service.title) routing policy"))
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 14)
+                            .padding(.horizontal, TiziLayout.pageInset)
+                            .padding(.vertical, TiziLayout.compactGap)
                             if service != RoutingService.allCases.last {
                                 Divider()
                                     .opacity(0.6)
-                                    .padding(.horizontal, 20)
+                                    .padding(.horizontal, TiziLayout.pageInset)
                             }
                         }
                     }
-                    .tiziInsetGroup(cornerRadius: 16)
+                    .modifier(TiziCardSurface())
                 }
             }
             .frame(maxWidth: 780)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+            .padding(.horizontal, TiziLayout.pageInset)
+            .padding(.vertical, TiziLayout.pageInset)
             .frame(maxWidth: .infinity)
+            .tiziGlassContainer()
         }
         .tiziSoftScrollEdge()
         .sheet(isPresented: $editing) { WebsiteRulesView() }
@@ -743,7 +754,7 @@ private struct WebsiteRulesView: View {
     @State private var services: [RoutingService: ServiceRoute] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: TiziLayout.sectionGap) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.tr("自定义网站规则"))
                     .font(.title3.weight(.semibold))
@@ -765,7 +776,7 @@ private struct WebsiteRulesView: View {
                             HStack(alignment: .top) {
                                 DisclosureGroup(service.title) {
                                     Text(service.domainSuffixes.joined(separator: L10n.isEnglish ? ", " : "、"))
-                                        .font(.caption)
+                                        .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                         .textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -835,30 +846,28 @@ private struct WebsiteRulesView: View {
                 Spacer()
                 if count > 0 {
                     Text(L10n.tr("\(count) 个域名", "\(count) \(count == 1 ? "domain" : "domains")"))
-                        .font(.caption.monospacedDigit())
+                        .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: text)
-                    .font(.system(size: 12, design: .monospaced))
+                    .accessibilityLabel(title)
+                    .font(.callout.monospaced())
                     .scrollContentBackground(.hidden)
                     .padding(6)
                 if text.wrappedValue.isEmpty {
                     Text(placeholder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 8)
                         .allowsHitTesting(false)
                 }
             }
             .frame(height: 68)
-            .background(Color.tiziTextBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.tiziSeparator.opacity(0.8), lineWidth: 0.5)
-            }
+            .tiziEditorSurface()
         }
     }
 }
@@ -876,7 +885,7 @@ private struct RuntimeLogsDisclosure: View {
                         ? L10n.tr("暂无输出")
                         : L10n.tr("最近 \(entries.count) 行内核日志", "Last \(entries.count) core log lines")
                 )
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(L10n.tr("复制")) {
@@ -896,12 +905,12 @@ private struct RuntimeLogsDisclosure: View {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if entries.isEmpty {
                         Text(L10n.tr("暂无日志"))
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.subheadline.monospaced())
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(entries) { entry in
                             Text(entry.text)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.subheadline.monospaced())
                                 .foregroundStyle(entry.isError ? .red : (entry.isWarning ? .orange : .primary))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -911,11 +920,7 @@ private struct RuntimeLogsDisclosure: View {
                 .padding(8)
             }
             .frame(height: 180)
-            .background(Color.tiziTextBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.tiziSeparator.opacity(0.7), lineWidth: 0.5)
-            }
+            .tiziEditorSurface()
         }
     }
 }

@@ -30,7 +30,7 @@ struct SubscriptionsView: View {
                 }
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 18) {
+                    LazyVStack(spacing: TiziLayout.sectionGap) {
                         ForEach(appState.subscriptions) { sub in
                             SubscriptionCard(
                                 subscription: sub,
@@ -57,7 +57,7 @@ struct SubscriptionsView: View {
 
                         HStack(spacing: 6) {
                             Image(systemName: "clock.arrow.2.circlepath")
-                                .font(.caption)
+                                .font(.subheadline)
                             Text(
                                 appState.settings.subscriptionAutoUpdate == .off
                                     ? L10n.tr("自动更新已关闭")
@@ -76,9 +76,10 @@ struct SubscriptionsView: View {
                         .padding(.horizontal, 6)
                     }
                     .frame(maxWidth: 780)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
+                    .padding(.horizontal, TiziLayout.pageInset)
+                    .padding(.vertical, TiziLayout.pageInset)
                     .frame(maxWidth: .infinity)
+                    .tiziGlassContainer()
                 }
                 .tiziSoftScrollEdge()
             }
@@ -203,8 +204,8 @@ private struct SubscriptionEditorSheet: View {
                     .font(.title3.weight(.semibold))
                 Spacer()
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, TiziLayout.pageInset)
+            .padding(.vertical, TiziLayout.sectionGap)
 
             Divider()
 
@@ -221,7 +222,7 @@ private struct SubscriptionEditorSheet: View {
             HStack {
                 if let hint = validationHint {
                     Label(hint, systemImage: "info.circle.fill")
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.orange)
                 }
                 Spacer()
@@ -235,8 +236,8 @@ private struct SubscriptionEditorSheet: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(!validURL || isUpdating)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, TiziLayout.pageInset)
+            .padding(.vertical, TiziLayout.sectionGap)
         }
         .frame(width: 460)
     }
@@ -265,18 +266,18 @@ private struct SubscriptionCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
+        VStack(alignment: .leading, spacing: TiziLayout.sectionGap) {
+            HStack(alignment: .center, spacing: TiziLayout.compactGap) {
                 SettingsIconBadge(
                     symbol: "antenna.radiowaves.left.and.right",
                     color: .tiziAccent,
-                    size: 38
+                    size: 40
                 )
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .center, spacing: 8) {
                         Text(subscription.name)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.title3.weight(.semibold))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(subscription.name)
@@ -286,15 +287,15 @@ private struct SubscriptionCard: View {
                             HStack(alignment: .center, spacing: 3) {
                                 Text(L10n.tr("\(nodeCount) 个节点", "\(nodeCount) \(nodeCount == 1 ? "node" : "nodes")"))
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                             }
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.tiziAccent)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .frame(minHeight: TiziLayout.controlSize)
                             .background(Color.tiziAccent.opacity(0.11), in: Capsule())
                         }
-                        .buttonStyle(HoverHighlightButtonStyle(radius: 10))
+                        .buttonStyle(HoverHighlightButtonStyle(radius: TiziLayout.controlSize / 2))
                         .fixedSize()
                         .accessibilityLabel(L10n.tr("\(subscription.nodeCount) 个节点", "\(subscription.nodeCount) \(subscription.nodeCount == 1 ? "node" : "nodes")"))
                         .help(L10n.tr("在节点列表中筛选此订阅的节点"))
@@ -313,15 +314,16 @@ private struct SubscriptionCard: View {
                             Text(delta)
                         }
                     }
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(TiziCardSurface.secondaryLabel)
                     .lineLimit(1)
 
                     if let error = subscription.lastUpdateError {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .lineLimit(2)
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.orange)
+                            .help(error)
                     }
                 }
 
@@ -355,9 +357,9 @@ private struct SubscriptionCard: View {
                             .disabled(isUpdating)
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
+                            .frame(width: TiziLayout.controlSize, height: TiziLayout.controlSize)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -394,14 +396,14 @@ private struct SubscriptionCard: View {
                             }
                         }
                     }
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(TiziCardSurface.secondaryLabel)
                     .lineLimit(1)
                 }
                 .padding(.leading, 52)
             }
         }
-        .padding(20)
-        .tiziInsetGroup()
+        .padding(TiziLayout.pageInset)
+        .modifier(TiziCardSurface())
     }
 }

@@ -6,7 +6,6 @@ struct MenuBarPopoverView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var showsToastOverlay = true
     var isVisible = true
@@ -16,21 +15,21 @@ struct MenuBarPopoverView: View {
         VStack(spacing: 12) {
             headerSection
             SpeedSummary(inMenu: true, isVisible: isVisible)
-                .tiziInsetGroup(cornerRadius: 12)
+                .tiziInsetGroup()
             routingSection
             noticesSection
             Divider()
             nodesSection
             footerSection
         }
-        .padding(14)
-        .frame(width: 342)
+        .padding(TiziLayout.sectionGap)
+        .frame(width: 352)
         .overlay(alignment: .bottom) {
             if showsToastOverlay {
                 Group {
                     if let toast = appState.toast {
                         ToastBannerView(toast: toast)
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 12)
                             .padding(.bottom, 44)
                     }
                 }
@@ -59,7 +58,7 @@ struct MenuBarPopoverView: View {
                         Text("Tizi")
                     }
                 }
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
@@ -67,11 +66,9 @@ struct MenuBarPopoverView: View {
                 Button(L10n.tr("添加节点")) { openMain(.nodes) }
                     .buttonStyle(.borderedProminent)
             } else {
-                ConnectionButton(compact: true)
+                ConnectionButton(placement: .menu)
             }
         }
-        .padding(.horizontal, 3)
-        .padding(.top, 3)
     }
 
     // MARK: - Notices
@@ -82,20 +79,20 @@ struct MenuBarPopoverView: View {
             if !appState.isTunActive && !appState.isSystemProxyEnabled {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.shield.fill")
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(.orange)
                     Text(appState.awaitingProxyApproval ? L10n.tr("系统代理待授权") : L10n.tr("系统代理未开启"))
-                        .font(.caption)
+                        .font(.subheadline)
                     Spacer(minLength: 4)
                     Button(appState.awaitingProxyApproval ? L10n.tr("重试") : L10n.tr("开启")) {
                         appState.setSystemProxy(enabled: true)
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .controlSize(.small)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .tiziInsetGroup(cornerRadius: 8, tint: .orange)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .tiziInsetGroup(tint: .orange)
             }
 
             if appState.hasPendingChanges {
@@ -104,10 +101,10 @@ struct MenuBarPopoverView: View {
         } else if let message = appState.connectionStatus.errorMessage {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.red)
                 Text(message)
-                    .font(.caption)
+                    .font(.subheadline)
                     .lineLimit(2)
                     .help(message)
                 Spacer(minLength: 4)
@@ -117,11 +114,11 @@ struct MenuBarPopoverView: View {
                     dismiss()
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .controlSize(.small)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .tiziInsetGroup(cornerRadius: 8, tint: .red)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .tiziInsetGroup(tint: .red)
         }
     }
 
@@ -142,17 +139,16 @@ struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 3) {
             if let node = appState.selectedNode {
                 let label = RegionFormatter.nodeLabel(node, hidden: appState.settings.hideServerAddress)
-                let isDark = colorScheme == .dark
 
                 HStack {
                     Text(L10n.tr("节点"))
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if appState.nodes.count > 1 {
                         HStack(spacing: 6) {
                             Text(L10n.tr("自动选择"))
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             Toggle("", isOn: Binding(
                                 get: { appState.settings.autoSelectEnabled },
@@ -160,7 +156,7 @@ struct MenuBarPopoverView: View {
                             ))
                             .labelsHidden()
                             .toggleStyle(.switch)
-                            .controlSize(.mini)
+                            .controlSize(.small)
                             .disabled(appState.connectionStatus.isConnecting)
                             .accessibilityLabel(L10n.tr("自动选择节点"))
                         }
@@ -177,18 +173,18 @@ struct MenuBarPopoverView: View {
                                 .frame(width: 22)
                         } else if node.regionFlag == nil {
                             Image(systemName: "globe")
-                                .font(.system(size: 13))
+                                .font(.body)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 22)
                         }
 
-                        VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                             Text(label.title)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.body.weight(.semibold))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Text((!appState.settings.hideServerAddress ? appState.exitIPInfo?.locationSummary : nil) ?? node.displayBadge)
-                                .font(.caption2)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -201,17 +197,16 @@ struct MenuBarPopoverView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 22)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 48)
-                    .contentShape(Rectangle())
-                    .background(Color.tiziAccent.opacity(isDark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .tiziRowSelection(true)
                 }
-                .buttonStyle(HoverHighlightButtonStyle(radius: 10))
+                .buttonStyle(HoverHighlightButtonStyle())
                 .accessibilityLabel(L10n.tr("当前节点详情，\(label.title)", "Selected node details, \(label.title)"))
                 .help(L10n.tr("当前节点详情"))
                 .popover(isPresented: $showNodeDetails, arrowEdge: .trailing) {
                     NodeDetails(node: node)
-                        .padding(14)
+                        .padding(TiziLayout.sectionGap)
                         .frame(width: 296)
                 }
 
@@ -228,13 +223,13 @@ struct MenuBarPopoverView: View {
                         Image(systemName: "plus.circle")
                             .foregroundStyle(Color.tiziAccent)
                         Text(L10n.tr("添加节点或订阅…"))
-                            .font(.system(size: 13))
+                            .font(.body)
                         Spacer()
                     }
                     .padding(.horizontal, 8)
-                    .frame(height: 30)
+                    .frame(minHeight: 32)
                 }
-                .buttonStyle(HoverHighlightButtonStyle(radius: 7))
+                .buttonStyle(HoverHighlightButtonStyle())
             }
         }
     }
@@ -246,18 +241,18 @@ struct MenuBarPopoverView: View {
             Button {
                 openMain(.overview)
             } label: {
-                HStack(spacing: 5.5) {
+                HStack(spacing: 4) {
                     Image(systemName: "macwindow")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                     Text(L10n.tr("打开网络活动"))
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.primary)
                 }
-                .padding(.horizontal, 9)
-                .frame(height: 26)
+                .padding(.horizontal, 8)
+                .frame(minHeight: TiziLayout.controlSize)
             }
-            .buttonStyle(HoverHighlightButtonStyle(radius: 7))
+            .buttonStyle(HoverHighlightButtonStyle())
 
             Spacer()
 
@@ -266,12 +261,12 @@ struct MenuBarPopoverView: View {
                     openMain(.nodes)
                 } label: {
                     Text(L10n.tr("策略组"))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.86))
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: TiziLayout.controlSize)
                 }
-                .buttonStyle(HoverHighlightButtonStyle(radius: 7))
+                .buttonStyle(HoverHighlightButtonStyle())
             }
 
             ProxyMoreMenu(showQuit: true)
